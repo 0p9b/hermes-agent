@@ -12,8 +12,9 @@ The classes are deliberately narrow:
 
 Either way, re-running cannot double a tool side effect — unlike a generic failure
 retry (see PR #16512), which has to answer for one-shot dispatch accounting and mid-run
-side effects. Recurring jobs only: finite one-shots are pre-claimed by
-``claim_dispatch`` (at-most-times, #38758) and must not regain a consumed dispatch here.
+side effects. One-shots get the same ladder (``plan_oneshot_retry``): their dispatch,
+pre-claimed by ``claim_dispatch`` (at-most-times, #38758), is handed back only because the
+failed run provably did nothing, and each rung re-claims it before running.
 
 Cowork v5.1231.0 (2026-11-10) widened the same idea to provider-side outages: "retry a run
 that fails on a server error from your provider or gateway, such as 500 or 529, before Claude
@@ -159,15 +160,19 @@ def _retry_delays(cause: Any) -> tuple[int, ...]:
     return _RETRY_DELAYS_BY_CAUSE[_normalize_cause(cause)]
 
 
+def _is_oneshot(job: dict[str, Any]) -> bool:
+    return (job.get("schedule") or {}).get("kind") == "once"
+
+
 def _ladder_applies(job: dict[str, Any]) -> bool:
-    """The ladder's applicability gate: recurring, not paused, and enabled in config."""
-    return is_recurring(job) and job.get("state") != "paused" and retry_enabled()
+    """The ladder's applicability gate: a clock schedule, not paused, and enabled in config."""
+    return (is_recurring(job) or _is_oneshot(job)) and job.get("state") != "paused" and retry_enabled()
 
 
 def _ladder_instant(job: dict[str, Any], natural_next: Optional[datetime],
                     now: datetime, cause: Any = None) -> Optional[datetime]:
     """The ladder instant ``plan_retry`` parks for this flagged failure, or None when it
-    parks nothing: not recurring, paused, disabled, ladder exhausted, or the schedule's
+    parks nothing: paused, disabled, ladder exhausted, or the schedule's
     own *natural_next* fires at or before the rung. The single source of that decision
     for ``plan_retry`` and ``will_retry``."""
     delays = _retry_delays(_retry_cause(job) if cause is None else cause)
@@ -186,6 +191,8 @@ def _ladder_instant(job: dict[str, Any], natural_next: Optional[datetime],
 def will_retry(job: dict[str, Any]) -> bool:
     """True iff ``plan_retry`` will park a re-run for this flagged failure, so the scheduler
     may hold the interim notice. Called before ``mark_job_run``."""
+    if _is_oneshot(job):
+        return _ladder_instant(job, None, _hermes_now()) is not None
     repeat = job.get("repeat") or {}
     times = repeat.get("times")
     counted = 0 if is_retry_run(job) else 1  # a ladder re-run does not count (``ladder_rung``)
@@ -201,6 +208,35 @@ def will_retry(job: dict[str, Any]) -> bool:
         # leaves the record state=error — terminal — so plan_retry never runs either.
         return False
     return _ladder_instant(job, natural_next, now) is not None
+
+
+def plan_oneshot_retry(job: dict[str, Any], *, cause: Any = MODEL_UNREACHABLE_CAUSE) -> bool:
+    """Called under the jobs lock INSTEAD of ``_advance_after_run`` for a failed, flagged run.
+
+    A one-shot has no natural next occurrence, so without this a reminder due while the host
+    was offline is spent on a run that never reached the model. Parks the next rung, hands back
+    the dispatch ``claim_dispatch`` took (the run did nothing), and returns True; False when the
+    job is not a one-shot or the ladder does not apply, so the caller retires it as usual."""
+    if not _is_oneshot(job):
+        return False
+    cause = _normalize_cause(cause)
+    retry_dt = _ladder_instant(job, None, _hermes_now(), cause)
+    attempt = int((job.get(STATE_KEY) or {}).get("attempt") or 0)
+    if retry_dt is None:
+        if attempt:
+            logger.warning("Job '%s': still failing before any work after %d automatic re-runs; "
+                           "giving up on this one-shot", job.get("name", job.get("id", "?")), attempt)
+        return False
+    repeat = job.get("repeat")
+    if isinstance(repeat, dict) and int(repeat.get("completed") or 0) > 0:
+        repeat["completed"] = int(repeat["completed"]) - 1
+    retry_at = retry_dt.isoformat()
+    job[STATE_KEY] = {"attempt": attempt + 1, "at": retry_at, "expr": None, "cause": cause}
+    job["next_run_at"] = retry_at
+    job["state"] = "scheduled"
+    logger.info("Job '%s': one-shot failed before any work (%s) — automatic re-run %d/%d at %s",
+                job.get("name", job.get("id", "?")), cause, attempt + 1, len(_retry_delays(cause)), retry_at)
+    return True
 
 
 def clear_state(job: dict[str, Any]) -> None:

@@ -2533,8 +2533,8 @@ def mark_job_run(
     can't be taken, the job is missing, or ``expected_fire_owner`` no longer holds the fire claim.
 
     ``model_unreachable`` / ``storage_busy``: this failed run is proven pre-tool (the model was
-    never reached, or session storage stayed locked before any tool ran). Recurring jobs then
-    get a bounded automatic re-run — ``next_run_at`` is pulled earlier per the cause's ladder in
+    never reached, or session storage stayed locked before any tool ran). The job then
+    gets a bounded automatic re-run — ``next_run_at`` is pulled earlier per the cause's ladder in
     cron/unreachable_retry.py — instead of waiting a full period. ``ladder_rung``: this run IS
     one of those re-runs (``is_retry_run``); its occurrence already counted, so
     ``repeat.completed`` is not bumped again.
@@ -2563,15 +2563,20 @@ def mark_job_run(
         if execution_id is not None:  # retire ids recovery can no longer replay; latest stays last
             from cron.scheduler_authority import replayable_completions as live
             job["canonical_completions"] = [*live(job_id, job.get("canonical_completions")), execution_id]
+        from cron import quota_hold
+        from cron.unreachable_retry import clear_state, plan_oneshot_retry, plan_retry
+
+        flagged = not success and (model_unreachable or storage_busy)
+        cause = "storage_busy" if storage_busy else "model_unreachable"
+        oneshot_parked = flagged and not extra and plan_oneshot_retry(job, cause=cause)
         if extra:  # a manual run: repeat budget and pending occurrence untouched
             extra_fire.settle(job, now)
-        else:
+        elif not oneshot_parked:
             _advance_after_run(job, now, ladder_rung=ladder_rung)
-        from cron import quota_hold
-        from cron.unreachable_retry import clear_state, plan_retry
 
-        if not success and (model_unreachable or storage_busy) and not is_terminal_job(job):
-            plan_retry(job, cause="storage_busy" if storage_busy else "model_unreachable")
+        if flagged and not is_terminal_job(job):
+            if not oneshot_parked:
+                plan_retry(job, cause=cause)
         else:
             # Any run past the transient gate (either outcome) resets the re-run ladder.
             clear_state(job)
