@@ -460,7 +460,7 @@ def _recover_format_errors(
             detail = "suppressed rejected Anthropic replay blocks"
         else:
             removed = drop_rejected_details(agent, api_messages)
-            detail = "stripped reasoning_details"
+            detail = "stripped reasoning replay carriers"
         _vlines(agent, f"⚠️  Thinking block signature invalid, {detail} and retrying...")
         logger.warning(
             "%sThinking block signature recovery: %s from %d carrier/message(s) "
