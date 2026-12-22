@@ -448,8 +448,8 @@ def _recover_format_errors(
     the request was repaired and should be retried."""
     # Upstream mutation can invalidate a thinking signature. Native Anthropic has multiple replay
     # carriers and preserved historical blocks, so suppress the rejected opaque blocks across all
-    # carriers and persist that suppression. Other transports drop reasoning_details only; Chat
-    # Completions also persists which sealed entries were refused.
+    # carriers and persist that suppression. Other transports drop reasoning_details and every
+    # top-level carrier key; Chat Completions also persists which entries were refused.
     if classified.reason == FailoverReason.thinking_signature and not _retry.thinking_sig_retry_attempted:
         _retry.thinking_sig_retry_attempted = True
         from agent.anthropic_thinking_replay import (
