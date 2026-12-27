@@ -152,7 +152,7 @@ def _resolve_stt_client_config() -> dict[str, Any]:
             return _relay(MANAGED_GATEWAY_RELAY)
         from speech.transcription.cloud import served_openai_model
         return direct(STT_WIRE_OPENAI, base_url, api_key,
-                      served_openai_model(api_key, section.get("model") or tc.DEFAULT_STT_MODEL))
+                      served_openai_model(api_key, section.get("model") or tc.DEFAULT_STT_MODEL, base_url))
     if provider == "xai":
         # API key only: an xAI OAuth bearer refreshes server-side mid-session and
         # would strand the client on the first 401.
