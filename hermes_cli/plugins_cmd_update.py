@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from hermes_cli.plugin_catalog import refresh_catalog_once
-from utils.urls import strip_url_credentials
+from hermes_cli.update_cmd_common import strip_url_credentials
 
 
 def _pc():
