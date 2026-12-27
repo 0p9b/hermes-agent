@@ -23,13 +23,16 @@ def target(tmp_path, monkeypatch):
     ('e = "\\ud83d\\ude00"\n', 'e = "😀"', 'e = "😁"', 'e = "\\ud83d\\ude01"\n'),
     # an escaped backslash before u4f60 is not an escape, so this anchor has one spelling
     ('a = "你"  # \\\\u4f60\n', r'a = "\u4f60"  # \\u4f60', r'a = "\u518d"  # \\u4f60', 'a = "再"  # \\\\u4f60\n'),
+    # an LF anchor against a CRLF file, both directions
+    ('x = 1\r\na = "你"\r\n', 'x = 1\na = "\\u4f60"\n', 'x = 2\na = "\\u518d"\n', 'x = 2\r\na = "再"\r\n'),
+    ('x = 1\r\na = "\\u4f60"\r\n', 'x = 1\na = "你"\n', 'x = 2\na = "再"\n', 'x = 2\r\na = "\\u518d"\r\n'),
 ], ids=["escaped_anchor_plain_file", "plain_anchor_escaped_file_keeps_hex_case", "surrogate_pair",
-        "literal_backslash_u_in_anchor"])
+        "literal_backslash_u_in_anchor", "crlf_plain_file", "crlf_escaped_file"])
 def test_drift_is_matched_and_written_in_the_files_spelling(target, content, old, new, expected):
-    target.write_text(content, encoding="utf-8")
+    target.write_bytes(content.encode())
     r = _patch(target, old, new)
     assert r["success"] is True and "escape-drift auto-corrected" in r["note"]
-    assert target.read_text(encoding="utf-8") == expected
+    assert target.read_bytes().decode() == expected
 
 
 @pytest.mark.parametrize("content,old,new", [
@@ -46,9 +49,18 @@ def test_unsafe_slices_are_left_alone(content, old, new):
 @pytest.mark.parametrize("content,old,new", [
     ('greeting_label = "你好"\n', r'greeting_label = "\u4f60\u597d"', r'greeting_label = "\u518d\ud800"'),
     ('greeting_label = "\\u4f60"\n', 'greeting_label = "你"', 'greeting_label = "\\你"'),
-], ids=["lone_surrogate", "backslash_would_fuse"])
-def test_unconvertible_replacement_is_refused_not_written(target, content, old, new):
+    # added text: the anchor does not prove how it was meant to be spelled
+    ('greeting_label = "\\u4f60"\n', 'greeting_label = "你"', 'greeting_label = "你"  # 问候语'),
+    ('greeting_label = "你"\n', r'greeting_label = "\u4f60"', r'greeting_label = "\u4f60".strip("\u200b")'),
+    # the anchor also has whitespace drift, so only a loose match finds it
+    ('    greeting_label_for_page = "你"\n    y = 1\n', 'greeting_label_for_page =  "\\u4f60"\ny = 1',
+     'greeting_label_for_page =  "\\u518d"\ny = 1'),
+    ('    greeting_label_for_page = "\\u4f60"\n    y = 1\n', 'greeting_label_for_page =  "你"\ny = 1',
+     'greeting_label_for_page =  "再"\ny = 1'),
+], ids=["lone_surrogate", "backslash_would_fuse", "added_comment", "added_escape", "loose_plain_file",
+        "loose_escaped_file"])
+def test_unprovable_spelling_is_refused_not_written(target, content, old, new):
     target.write_text(content, encoding="utf-8")
     r = _patch(target, old, new)
-    assert not r.get("success") and "cannot be converted" in r["error"]
+    assert not r.get("success") and "Escape-drift detected" in r["error"]
     assert target.read_text(encoding="utf-8") == content

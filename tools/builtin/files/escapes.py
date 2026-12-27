@@ -12,6 +12,7 @@ return a note for the tool result; already-exact anchors are left unchanged.
 """
 import bisect
 import re
+from collections import Counter
 from typing import NamedTuple, Optional
 
 _BACKSLASH_RUN_RE = re.compile(r"\\+")
@@ -211,21 +212,59 @@ def _escape_non_ascii(text: str, upper: bool) -> Optional[str]:
         return None
 
 
+def _spelled_runs(text: str, escaped: bool) -> Counter[str]:
+    """Runs of adjacent non-ASCII characters ``text`` spells as escapes, or as literals."""
+    if not escaped:
+        return Counter(re.findall(r"[^\x00-\x7f]+", text))
+    decoded = _decode_unicode_escapes(text)
+    runs: list[str] = []
+    previous_end = -1
+    for at, start, end in decoded.escapes:
+        if start == previous_end:
+            runs[-1] += decoded.text[at]
+        else:
+            runs.append(decoded.text[at])
+        previous_end = end
+    return Counter(runs)
+
+
+def _adds_text(old_string: str, new_string: str, escaped: bool) -> bool:
+    """Whether new_string has more changed non-ASCII runs than old_string gives up. The anchor only
+    proves the spelling of text it holds: an added comment, raw string or ``\\u200b`` may be meant as sent."""
+    old, new = _spelled_runs(old_string, escaped), _spelled_runs(new_string, escaped)
+    return (new - old).total() > (old - new).total()
+
+
+def unicode_spelling_conflict(region: str, old_string: str, new_string: str) -> bool:
+    """Whether a loosely matched ``region`` spells text of old_string the other way (escapes vs
+    literal characters) and new_string would carry old_string's spelling into the file."""
+    def spelled(text: str) -> tuple[Counter[str], Counter[str]]:
+        decoded = _decode_unicode_escapes(text)
+        return Counter(decoded.text[at] for at, _, _ in decoded.escapes), Counter(re.findall(r"[^\x00-\x7f]", text))
+    (ours_escaped, ours_literal), (old_escaped, old_literal), (new_escaped, new_literal) = map(
+        spelled, (region, old_string, new_string))
+    return bool((new_escaped and (old_escaped - ours_escaped).keys() & ours_literal.keys())
+                or (new_literal and (old_literal - ours_literal).keys() & ours_escaped.keys()))
+
+
 def maybe_correct_unicode_escapes(old_string: str, new_string: str, content: str) -> tuple[str, str]:
     """Match an anchor whose only difference from the file is how non-ASCII text is spelled:
     ``\\u4f60\\u597d`` in old_string against ``你好`` on disk, or the reverse.
 
     The recovered anchor must be one unambiguous file slice in one spelling, else both strings
     are returned unchanged. new_string is rewritten into that spelling (escapes keep the file's
-    hex case); raises ``AmbiguousEscapeDriftError`` when it cannot be, because a later
-    similarity match would write it in the wrong spelling.
+    hex case); raises ``AmbiguousEscapeDriftError`` when it cannot be, or when it adds text whose
+    spelling the anchor does not prove.
     """
-    if old_string in content:
+    crlf = "\n" in old_string and "\r" not in old_string and "\r\n" in content
+    if old_string in content or (crlf and old_string.replace("\n", "\r\n") in content):
         return old_string, new_string
     old = _decode_unicode_escapes(old_string)
     if old.text.isascii() or (not old.escapes and "\\u" not in content):
         return old_string, new_string
-    spelling = _file_spelling(content, old.text)
+    # An LF anchor matches CRLF rows, as in the exact strategy. Mixed-ending files are left alone.
+    crlf = crlf and content.count("\n") == content.count("\r\n")
+    spelling = _file_spelling(content, old.text.replace("\n", "\r\n") if crlf else old.text)
     if spelling is None:
         return old_string, new_string
     escapes = _decode_unicode_escapes(spelling).escapes
@@ -238,11 +277,12 @@ def maybe_correct_unicode_escapes(old_string: str, new_string: str, content: str
     else:
         new = _decode_unicode_escapes(new_string)
         rewritten = None if new.lone_surrogate else new.text
-    if rewritten is None:
+    if rewritten is None or _adds_text(old_string, new_string, escaped=not escapes):
         raise AmbiguousEscapeDriftError(
             "Escape-drift detected: old_string matches the file only once \\uXXXX escapes and literal "
-            "characters are treated as the same text, but new_string cannot be converted to the file's "
-            "spelling (an incomplete surrogate pair, or a backslash directly before a non-ASCII character). "
+            "characters are treated as the same text, and new_string cannot be converted to the file's spelling "
+            "with certainty (it adds non-ASCII text that old_string does not hold, has an incomplete surrogate "
+            "pair, or has a backslash directly before a non-ASCII character). "
             "Nothing was changed. Re-read the file and resend old_string/new_string spelled as the file spells them."
         )
     return spelling, rewritten
