@@ -37,8 +37,10 @@ def _exchange(i):
 
 
 @pytest_asyncio.fixture
-async def reopened(tmp_path, monkeypatch):
-    """``(runner, sid, call)`` for a two-exchange chat priced at ``PRICED``, closed by its viewer and reopened."""
+async def reopened(tmp_path, monkeypatch, request):
+    """``(runner, sid, call)`` for a two-exchange chat priced at ``PRICED``, closed by its viewer and reopened.
+    With a parameter, the chat also holds the bookkeeping row a chat app's first turn stores and the model never sees."""
+    first_turn_meta = [{"role": "session_meta", "content": ""}] if getattr(request, "param", False) else []
     (tmp_path / "config.yaml").write_text(
         'model: {default: fake-model, provider: custom, base_url: "http://127.0.0.1:9/v1", context_length: 200000}\n',
         encoding="utf-8")
@@ -56,9 +58,11 @@ async def reopened(tmp_path, monkeypatch):
 
     created = await call("session.create", request_id="chat", source="desktop", cwd=str(tmp_path))
     sid = created["session_id"]
-    seed_messages(db, sid, *_exchange(0), *_exchange(1))
+    seed_messages(db, sid, *_exchange(0), *first_turn_meta, *_exchange(1))
     # What a finished turn leaves behind: the priced request on the row, its prompt count on the routing entry.
-    history = runner.session_store.load_transcript(sid)
+    stored = runner.session_store.load_transcript(sid)
+    history = [m for m in stored if m["role"] != "session_meta"]
+    assert len(stored) - len(history) == len(first_turn_meta)
     db.sessions.patch_model_config(sid, {
         USAGE_ANCHOR_MODEL_CONFIG_KEY: capture_usage_anchor(PRICED, 0, history[:-1])})
     runner.session_store.update_session(authority.sessions[sid].route, last_prompt_tokens=PRICED)
@@ -70,6 +74,7 @@ async def reopened(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reopened", [False, True], indirect=True, ids=["local", "chat_app"])
 @pytest.mark.parametrize("agent", [None, IDLE_AGENT], ids=["no_agent", "agent_without_a_call"])
 async def test_reopened_chat_shows_the_stored_count(reopened, monkeypatch, agent):
     _runner, sid, call = reopened
