@@ -29,6 +29,9 @@ def test_every_listed_file_is_delivered_and_none_is_left_as_text(files):
         (f'MEDIA:["{a}", "{spaced}"]', ["a.png", "first image.png"], ""),
         (f"MEDIA:`{a}` `{spaced}`", ["a.png", "first image.png"], ""),
         (f"MEDIA:{a}, {log}", ["a.png", "b.log"], ""),
+        (f"MEDIA:{a}, {log}!", ["a.png", "b.log"], "!"),
+        (f'MEDIA:"{a}" "{spaced}"?', ["a.png", "first image.png"], "?"),
+        (f"MEDIA:{a}, {log}. Enjoy", ["a.png", "b.log"], "Enjoy"),
     ):
         got, cleaned = _extract(text)
         assert (sorted(got), cleaned) == (sorted(names), rest), text
@@ -36,9 +39,14 @@ def test_every_listed_file_is_delivered_and_none_is_left_as_text(files):
 
 
 def test_text_that_is_not_a_list_reads_as_one_path(files):
-    spaced, _quote, a, _log = files
+    spaced, _quote, a, log = files
     assert _extract(f"MEDIA:{spaced}") == (["first image.png"], "")
     assert _extract(f"MEDIA:{a} /help shows more") == (["a.png"], "/help shows more")
     assert _extract(f'MEDIA:"{a}" "the chart"') == (["a.png"], '"the chart"')
+    for quoted in (a, f'"{a}"', f"'{a}'"):  # a path in inline code is text, not a second file
+        assert _extract(f"MEDIA:{quoted} `{log}`") == (["a.png"], f"`{log}`")
+    assert _extract(f"MEDIA:{a}, {log} has the details") == (["a.png"], f", {log} has the details")
+    for stored in (f"['{a}', '{log}']", f"[`{a}`, `{log}`]", f'[\\"{a}\\", \\"{log}\\"]'):  # an old tool result
+        assert _extract(f'{{"result": "MEDIA:{stored}"}}') == ([], f'{{"result": "MEDIA:{stored}"}}')
     example = f'```\nMEDIA:["{a}", "{spaced}"]\n```'
     assert _extract(f"{example}\nMEDIA:{a}") == (["a.png"], example)

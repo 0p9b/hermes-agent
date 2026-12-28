@@ -3038,7 +3038,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
     def _mask_json_string_media(content: str) -> str:
         """Blank ``MEDIA:<bare-path>`` tags inside JSON string *values* (stored tool-result text
         like ``{"result": "MEDIA:/x/stale.png"}``) so they are never re-delivered. Only
-        value-context strings (``:,{[`` before the ``"``) and bare paths (``/``, ``~/``, ``X:\\``)
+        value-context strings (``:,{[`` before the ``"``) and bare paths (``/``, ``~/``, ``X:\\``) or arrays
         count; ``MEDIA:"..."`` quoted tags and line-start/prose tags are untouched. Offsets
         preserved.
 
@@ -3052,7 +3052,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         # quote.
         spans = [
             m.span(1) for m in re.finditer(r'(?<=[:,{\[])\s*"((?:[^"\\\n]|\\.)*)"', content)
-            if re.search(r'MEDIA:\s*(?:~/|/|[A-Za-z]:[/\\])', m.group(1))]
+            if re.search(r'MEDIA:\s*(?:\[|~/|/|[A-Za-z]:[/\\])', m.group(1))]
         return _blank_spans(content, spans)
 
     @staticmethod
