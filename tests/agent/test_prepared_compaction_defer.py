@@ -234,6 +234,7 @@ def test_real_agent_matching_turn_bypasses_and_next_turn_adopts(tmp_path, monkey
 def test_real_agent_wire_unfit_extra_body_refused_before_send_effects(tmp_path, monkeypatch):
     """Real AIAgent + real PreparedCompaction worker: middleware extra_body.max_tokens pushing
     assembled request over window raises RequestDeferred before any send side effect."""
+    monkeypatch.setattr("agent.compaction.turn.deferral._MAX_WAITS", 0)  # the turn may not wait for the pass
     base_msgs = _messages(24)
     threshold = int(estimate_messages_tokens_rough(base_msgs) * 1.08)
     context_length = threshold * 3
@@ -459,6 +460,7 @@ def test_post_tool_path_defers_when_matching_pass_running(tmp_path, monkeypatch,
 def test_real_agent_wire_unfit_on_retry_refused_before_second_send(tmp_path, monkeypatch):
     """Attempt 1 fits and hits a transient provider error; retry 2 middleware expands
     extra_body.max_tokens over window -> RequestDeferred refuses retry 2 before send."""
+    monkeypatch.setattr("agent.compaction.turn.deferral._MAX_WAITS", 0)  # the turn may not wait for the pass
     base_msgs = _messages(24)
     threshold = int(estimate_messages_tokens_rough(base_msgs) * 1.08)
     context_length = threshold * 3
