@@ -974,6 +974,35 @@ def test_conversion_classification_runs_only_where_a_conversion_is_possible(tmp_
     assert _status(root) == "stale" and "check-attr" not in seen
 
 
+def test_a_converted_file_git_status_lists_is_read_and_counted_once(tmp_path, monkeypatch):
+    """A changed file git converts is both unvouched and listed by status: its bytes count against
+    the budget once, so a workspace whose distinct bytes fit keeps a revision, and one byte less
+    still does not."""
+    import agent.verification_evidence as ve
+
+    root = _git_python_project(tmp_path, monkeypatch)
+    (root / ".gitattributes").write_text("* text=auto\n")
+    _git(root, "add", ".gitattributes")
+    _git(root, "commit", "-qm", "attributes")
+    with open(root / "app.py", "a") as fh:
+        fh.write("X = 2\n")  # a terminal edit: converted, and listed by status
+    (root / "notes.txt").write_text("status-only bytes\n")  # untracked: read only by the status pass
+    assert sorted(_git_out(root, "status", "--porcelain").splitlines()) == [" M app.py", "?? notes.txt"]
+    tracked = sum((root / rel).stat().st_size for rel in _git_out(root, "ls-files", "-z").split("\0") if rel)
+    distinct = tracked + (root / "notes.txt").stat().st_size
+    opened: list[Path] = []
+    real_entry = ve._worktree_entry
+    monkeypatch.setattr(ve, "_worktree_entry", lambda path, *a: opened.append(path.resolve()) or real_entry(path, *a))
+    revision = ve.workspace_revision(root)
+    assert revision is not None and len(opened) == len(set(opened))
+    monkeypatch.setattr(ve, "_MAX_REVISION_CONTENT_BYTES", distinct)
+    assert ve.workspace_revision(root) == revision
+    monkeypatch.setattr(ve, "_MAX_REVISION_CONTENT_BYTES", distinct - 1)
+    assert ve.workspace_revision(root) is None  # the converted reads still spend the budget
+    monkeypatch.setattr(ve, "_MAX_REVISION_CONTENT_BYTES", tracked)
+    assert ve.workspace_revision(root) is None  # decided after the precheck passed
+
+
 def _legacy_verify_receipt(root: Path, tmp_path: Path) -> None:
     """A passing ``hermes verify`` from another session as an older writer stored it: no revision."""
     record_verify_run(root=root, session_id="other", ok=True, output="old green")

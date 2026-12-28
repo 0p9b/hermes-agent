@@ -817,8 +817,11 @@ def _workspace_digest(root: Path, budget: list[int], *, depth: int) -> Optional[
     unvouched = _unvouched_index_paths(root, base, env, regular, flagged, attribute_files, budget)
     if unvouched is None:
         return None
+    # Keyed by real path, so a file status also lists is read and counted against the budget once.
+    hashed: dict[Path, Optional[bytes]] = {}
+    real_root, real_top = root.resolve(), toplevel.resolve()
     for rel in unvouched:
-        entry = _worktree_entry(root / os.fsdecode(rel), budget, algo)
+        entry = hashed[real_root / os.fsdecode(rel)] = _worktree_entry(root / os.fsdecode(rel), budget, algo)
         if entry is None:
             return None
         if entry:
@@ -835,7 +838,9 @@ def _workspace_digest(root: Path, budget: list[int], *, depth: int) -> Optional[
                 return None
             entries[rel] = b"D " + nested.encode()
             continue
-        entry = _worktree_entry(path, budget, algo)
+        entry = hashed.get(real_top / os.fsdecode(rel))
+        if entry is None:
+            entry = _worktree_entry(path, budget, algo)
         if entry is None:
             return None
         if entry:
