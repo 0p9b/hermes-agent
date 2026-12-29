@@ -932,7 +932,7 @@ class CLILoopsMixin:
         message already queued preempts judging (re-judged after their turn). Ctrl+C
         AUTO-PAUSES instead of judging — the judge on partial output nearly always says
         "continue" and would re-queue exactly what was cancelled; pausing is recoverable
-        via ``/goal resume``. Empty-response skip mirrors ``gateway/run.py``."""
+        via ``/goal resume``. A turn the model answered with nothing is counted, not judged."""
         from cli import _DIM, _RST, _cprint, _looks_like_slash_command
         mgr = self._get_goal_manager()
         # A goal paused waiting on the user is judged too: this reply may clear its blocker.
@@ -977,12 +977,12 @@ class CLILoopsMixin:
             _cprint(f"  {_DIM}{t('cli.goal.paused_interrupted')}{_RST}")
             return
 
-        # Empty/whitespace responses are almost always transient failures (API error,
-        # empty stream): judging would say "continue" and trip the parse-failure backstop.
         # A failed turn (a refused one: its folder is gone) never reached the model, so the judge
         # would grade the previous reply and burn the whole budget; same rule as the TUI's hook.
-        last_response = "" if getattr(self, "_last_turn_failed", False) else self._last_assistant_response_text()
-        if not last_response.strip():
+        # An empty turn is counted by the manager, which asks again a few times and then pauses.
+        empty = getattr(self, "_last_turn_empty", False)
+        last_response = "" if empty or getattr(self, "_last_turn_failed", False) else self._last_assistant_response_text()
+        if not last_response.strip() and not (empty and mgr.is_active()):
             if verify_at and not mgr.is_active():
                 _print_decision_message(mgr.abandon_blocker_verify(verify_at=verify_at))
             return

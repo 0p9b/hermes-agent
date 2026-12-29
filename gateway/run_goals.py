@@ -431,6 +431,8 @@ class GatewayGoalsMixin:
         if mgr.superseded:
             return
         msg = decision.get("message") or ""
+        if not final_response and decision.get("verdict") in {"waiting", "subagents"}:
+            msg = ""  # a quiet turn under a goal on hold changed nothing: say nothing
         # Deferred until the visible final response is delivered, else "✓ Goal achieved" precedes it.
         if msg and source is not None:
             await self._defer_goal_status_notice_after_delivery(
@@ -586,7 +588,10 @@ class GatewayGoalsMixin:
         unnamed = not getattr(event, "message_id", None) and LOOP_TICK_METADATA not in meta
         tick = loop_tick_id(event) or (None if is_internal and unnamed else "")
         hooks = [("loop completion", functools.partial(self._post_turn_loop_completion, turn_id=tick))]
-        if final_text.strip() and not no_evidence:
+        # The model answered nothing: the goal counts it (any text is our own notice, never judged).
+        from hermes_cli.goals.empty_turns import ended_empty
+        empty = not no_evidence and ended_empty(self._captured_turn_result())
+        if (empty or final_text.strip()) and not no_evidence:
             hooks.insert(0, ("goal continuation", functools.partial(
                 self._post_turn_goal_continuation, stop_epoch=stop_epoch, user_message=_goal_reply(event, is_internal),
                 turn_received_at=getattr(event, "_received_at", None))))
@@ -595,7 +600,7 @@ class GatewayGoalsMixin:
                 # Both hooks may defer a notice into this turn's post-delivery slot: each needs
                 # the turn's generation or the chained bubble cleanup loses it.
                 await hook(session_entry=session_entry, source=source,
-                           final_response="" if no_evidence else final_text,
+                           final_response="" if no_evidence or empty else final_text,
                            run_generation=turn_run_generation(event))
             except Exception as exc:
                 logger.debug("%s hook failed: %s", label, exc)
@@ -623,10 +628,14 @@ class GatewayGoalsMixin:
         return GatewayGoalsMixin._turn_result_flag("interrupted")
 
     @staticmethod
-    def _turn_result_flag(flag: str) -> bool:
+    def _captured_turn_result() -> Any:
         from gateway.session_results import execution_result
         captured = execution_result.get() or {}
-        result = captured.get("terminal_result", captured.get("result"))
+        return captured.get("terminal_result", captured.get("result"))
+
+    @staticmethod
+    def _turn_result_flag(flag: str) -> bool:
+        result = GatewayGoalsMixin._captured_turn_result()
         return isinstance(result, dict) and bool(result.get(flag))
 
     @staticmethod

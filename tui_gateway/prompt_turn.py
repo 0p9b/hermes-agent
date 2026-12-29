@@ -424,7 +424,9 @@ def _goal_followup_after_turn(
         goal_followup = recovery_prompt or None
     except Exception as _goal_recovery_exc:
         _hook_failure("goal compression recovery", _goal_recovery_exc)
-    if compression_exhausted or not _is_successful_goal_turn(result, status, raw):
+    from hermes_cli.goals.empty_turns import ended_empty
+    empty = status == "complete" and ended_empty(result)  # counted by the manager, never judged
+    if compression_exhausted or not (empty or _is_successful_goal_turn(result, status, raw)):
         return goal_followup
     try:
         if session.get("session_key") and (goal_mgr := _active_goal_manager(session, judging=True)) is not None:
@@ -438,7 +440,7 @@ def _goal_followup_after_turn(
             # Live subagents hold the goal; background processes are never a goal input (CLI/gateway rule).
             with judge_on_agent_route(session.get("agent")), goal_mgr.unless_replaced():
                 decision = goal_mgr.evaluate_after_turn(
-                    raw, user_initiated=bool(user_message), user_message=user_message,
+                    "" if empty else raw, user_initiated=bool(user_message), user_message=user_message,
                     active_delegations=count_active_delegations(getattr(session.get("agent"), "session_id", None)))
                 if goal_mgr.superseded:
                     decision = goal_mgr.continue_after_edit(decision) or decision

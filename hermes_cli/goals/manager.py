@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from home_retirement import per_home
 from hermes_cli._subprocess_compat import noninteractive_git_env
-from hermes_cli.goals import rotation
+from hermes_cli.goals import empty_turns, rotation
 from hermes_cli.goals.progress import PROGRESS_RULES, _truncate, numbered_report, objective_changed_only, progress_prompt, reconcile, report_excerpt
 from hermes_time import safe_strftime
 from session_rules.automation import DEFAULT_MAX_TURNS, goal_round_key
@@ -530,6 +530,7 @@ class GoalState:
     # Tracked separately from parse failures: a broken API key returns 401 every call and must
     # auto-pause instead of burning the budget on an unreachable judge.
     consecutive_transport_failures: int = 0   # judge API/transport errors in a row
+    consecutive_empty_turns: int = 0          # turns the model answered with nothing (``goals.empty_turns``)
     # Manual criteria and verbatim goal excerpts, in stable display/removal order.
     subgoals: list[str] = field(default_factory=list)
     # Wait barrier (judge ``wait`` verdict or ``/goal wait``): parks the loop instead of re-poking the
@@ -582,7 +583,7 @@ class GoalState:
     def from_json(cls, raw: str) -> GoalState:
         data = json.loads(raw)
         raw_subgoals = data.get("subgoals") or []
-        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations", "blocker_checks", "round")}
+        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures", "consecutive_empty_turns", "waiting_on_delegations", "blocker_checks", "round")}
         floats = {k: float(data.get(k) or 0.0) for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since", "next_blocker_check_at")}
         return cls(
             goal=data.get("goal", ""),
@@ -1400,7 +1401,7 @@ class GoalManager:
         self._state.resumed_at = time.time()
         self._state.clear_wait()   # resuming starts fresh
         self._state.blocker_checks, self._state.next_blocker_check_at = 0, 0.0
-        self._state.blocker_verify_pending = False
+        self._state.blocker_verify_pending, self._state.consecutive_empty_turns = False, 0
         # User resumes invalidate stale judges and queued continuations even when
         # the budget carries over. Automatic blocker checks stay in the same round.
         if reset_budget is not False:
@@ -1863,6 +1864,9 @@ class GoalManager:
 
         state.turns_used += 1
         state.last_turn_at = time.time()
+        if not last_response.strip():
+            return empty_turns.decide(self, state)
+        state.consecutive_empty_turns = 0
 
         # Gates run BEFORE the judge: a failing gate is deterministic evidence the goal is not done,
         # so the judge is skipped and the gate's output drives the next turn (same turn budget).

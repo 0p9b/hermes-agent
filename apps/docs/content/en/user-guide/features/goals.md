@@ -224,6 +224,16 @@ Default is 250 continuation turns (`goals.max_turns` in `config.yaml`). When the
 
 If you pause at 8/12, `/goal resume` keeps you at 8/12 with four turns left. At 12/12, resuming gives you another 12 turns. `/goal resume 5` explicitly starts a new five-turn round.
 
+### Empty responses
+
+Sometimes a model answers a goal turn with nothing at all. There is nothing to judge, so Hermes skips the judge and asks again. After **3 empty responses in a row** the goal pauses and tells you:
+
+```
+⏸ Goal paused — the model returned an empty response 3 turns in a row. Check the model and provider (/model), then /goal resume to keep going, or /goal clear to stop.
+```
+
+Any real answer resets the count, and so does `/goal resume`. Turns that failed or that you stopped are not counted.
+
 ### User messages always preempt
 
 Any real message you send while a goal is active takes priority over the continuation loop. On the CLI your message lands in `_pending_input` ahead of the queued continuation; on the gateway it goes through the adapter FIFO the same way. The judge runs again after your turn — so if your message happens to complete the goal, the judge will catch it and stop.
