@@ -787,6 +787,7 @@ def _quarantine_nous_oauth_state(state: dict[str, Any], error: AuthError, *, rea
         json.dumps(_quarantine_forensics(state, error, reason), sort_keys=True, ensure_ascii=False))
     dropped = [state.pop(key, None) for key in (*_FLAT_OAUTH_TOKEN_KEYS, *_NOUS_EMPTY_AGENT_KEY_FIELDS)]
     state["last_auth_error"] = _last_auth_error_marker("nous", error, reason=reason, dropped=dropped)
+    error.args = (state["last_auth_error"]["message"],)  # the caller re-raises; the pool saves it again, tokens gone
     _clear_shared_nous_state(reason)
     invalidate_nous_auth_status_cache()
 
