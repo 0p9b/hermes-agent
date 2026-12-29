@@ -24,6 +24,7 @@ from agent.redact_db_url import _DSN_PW_PLACEHOLDER_RE, _is_userinfo_placeholder
 from agent.redact_discord import _redact_discord_tokens
 from agent.redaction.array_params import mask_array_params
 from agent.redaction.as_read import as_read
+from agent.redaction.env_lines import mask_env_values_with_spaces
 from agent.redaction.field_dumps import _YAML_CFG_NAMES, redact_labelled_fields
 from agent.redaction.gates import (
     BASIC_PAIR_NAME_LITERALS, CLI_FLAG_LITERALS, CONNSTR_LITERALS, CONTAINER_CLI_LITERALS, COOKIE_LITERALS,
@@ -443,8 +444,9 @@ def _has_password_keyword(key: str) -> bool:
 
 # Tool-defined env names that glue the keyword onto a prefix with no separator, so the
 # word-boundary test can never see it: libpq's ``PGPASSWORD``, MySQL's ``MYSQL_PWD`` (bare
-# ``PWD`` is the shell's working directory, so only this exact name), sshpass's ``SSHPASS``.
-_GLUED_CREDENTIAL_ENV_RE = re.compile(r"PGPASSWORD|MYSQL_PWD|SSHPASS", re.IGNORECASE)
+# ``PWD`` is the shell's working directory, so only this exact name), sshpass's ``SSHPASS``. Also an env
+# name ending in ``AUTHORIZATION`` (upper case only: ``authorization: required`` is prose or a config word).
+_GLUED_CREDENTIAL_ENV_RE = re.compile(r"PGPASSWORD|MYSQL_PWD|SSHPASS|(?-i:(?:[A-Z0-9_]*_)?AUTHORIZATION)", re.IGNORECASE)
 
 
 def _is_glued_credential_env(key: str) -> bool:
@@ -1792,6 +1794,8 @@ def redact_terminal_output(output: str, command: str | None = None, *, force: bo
         return output
     secret_file = _command_reads_secret_file(command)
     code_file = not (secret_file or is_env_dump_command(command))
+    if not code_file and (force or _redact_enabled()):  # registered values first: a masked one is not found again
+        output = mask_env_values_with_spaces(_redact_exact_values(output), _should_redact_assignment, env_file=secret_file)
     redacted = redact_sensitive_text(output, force=force, code_file=code_file, secret_file=secret_file)
     # Source-preserving output still gets the Python-repr pass on high-confidence
     # diagnostic lines (pytest ``E   `` introspection, final exception lines): that is
@@ -1799,7 +1803,6 @@ def redact_terminal_output(output: str, command: str | None = None, *, force: bo
     if code_file and (force or _redact_enabled()) and ":" in redacted and ("'" in redacted or '"' in redacted):
         redacted = _redact_python_diagnostic_repr_fields(redacted)
     return redacted
-
 
 
 # execute_code output is script stdout, not a command line, so redact_terminal_output's command
