@@ -938,6 +938,7 @@ class CLILoopsMixin:
         # A goal paused waiting on the user is judged too: this reply may clear its blocker.
         if mgr is None or not mgr.judges_after_turn():
             return
+        no_answer, failed = getattr(self, "_last_turn_no_answer", ""), getattr(self, "_last_turn_failed", False)
 
         # Slash commands don't count as "real user messages": they're dispatched via
         # process_command, not chat(), so a queued /subgoal would consume its slot without
@@ -960,6 +961,8 @@ class CLILoopsMixin:
                 except Exception:
                     has_real_message = True  # can't introspect — defer to be safe
                 if has_real_message:
+                    if not (no_answer or failed or getattr(self, "_last_turn_interrupted", False)):
+                        mgr.note_reply()
                     return
         except Exception:
             pass
@@ -980,9 +983,8 @@ class CLILoopsMixin:
         # A failed turn (a refused one: its folder is gone) never reached the model, so the judge
         # would grade the previous reply and burn the whole budget; same rule as the TUI's hook.
         # An empty turn is counted by the manager, which asks again a few times and then pauses.
-        empty = getattr(self, "_last_turn_empty", False)
-        last_response = "" if empty or getattr(self, "_last_turn_failed", False) else self._last_assistant_response_text()
-        if not last_response.strip() and not (empty and mgr.is_active()):
+        last_response = "" if no_answer or failed else self._last_assistant_response_text()
+        if not last_response.strip() and not (no_answer and mgr.is_active()):
             if verify_at and not mgr.is_active():
                 _print_decision_message(mgr.abandon_blocker_verify(verify_at=verify_at))
             return
@@ -995,7 +997,7 @@ class CLILoopsMixin:
         decision = mgr.evaluate_after_turn(
             last_response, user_initiated=bool(user_message), user_message=user_message, verify_at=verify_at,
             active_delegations=count_active_delegations(getattr(getattr(self, "agent", None), "session_id", None)),
-            count_reply_misses=False)
+            count_reply_misses=False, silent=no_answer == "silent")
         _print_decision_message(decision)
         if decision.get("should_continue"):
             prompt = decision.get("continuation_prompt")

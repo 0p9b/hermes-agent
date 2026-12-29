@@ -387,7 +387,7 @@ class GatewayGoalsMixin:
     async def _post_turn_goal_continuation(
         self, *, session_entry: Any, source: Any, final_response: str,
         run_generation: int | None = None, turn_received_at: float | None = None, stop_epoch: int | None = None,
-        user_message: str | tuple[tuple[int, str], ...] = "",
+        user_message: str | tuple[tuple[int, str], ...] = "", silent: bool = False,
     ) -> None:
         """Run the goal judge after a gateway turn (AFTER delivery) and, if still active, enqueue a
         continuation through the adapter FIFO so a simultaneous real user message takes priority.
@@ -420,7 +420,7 @@ class GatewayGoalsMixin:
         def judge():  # a goal replaced while the judge ran keeps its row: no stale save or continuation
             with self._goal_judge_runtime(source, getattr(session_entry, "session_key", None)), mgr.unless_replaced():
                 result = mgr.evaluate_after_turn(
-                    final_response or "", user_initiated=bool(user_message), user_message=user_message,
+                    final_response or "", user_initiated=bool(user_message), user_message=user_message, silent=silent,
                 )
                 if mgr.superseded:
                     return mgr.continue_after_edit(result) or result
@@ -431,8 +431,6 @@ class GatewayGoalsMixin:
         if mgr.superseded:
             return
         msg = decision.get("message") or ""
-        if not final_response and decision.get("verdict") in {"waiting", "subagents"}:
-            msg = ""  # a quiet turn under a goal on hold changed nothing: say nothing
         # Deferred until the visible final response is delivered, else "✓ Goal achieved" precedes it.
         if msg and source is not None:
             await self._defer_goal_status_notice_after_delivery(
@@ -588,19 +586,23 @@ class GatewayGoalsMixin:
         unnamed = not getattr(event, "message_id", None) and LOOP_TICK_METADATA not in meta
         tick = loop_tick_id(event) or (None if is_internal and unnamed else "")
         hooks = [("loop completion", functools.partial(self._post_turn_loop_completion, turn_id=tick))]
-        # The model answered nothing: the goal counts it (any text is our own notice, never judged).
-        from hermes_cli.goals.empty_turns import ended_empty
-        empty = not no_evidence and ended_empty(self._captured_turn_result())
-        if (empty or final_text.strip()) and not no_evidence:
+        # The model answered nothing (any text is our own notice, never judged): the goal counts it, unless
+        # the turn was a background notice rather than the goal's own wake.
+        from gateway.session_automation import goal_wake_round
+        from hermes_cli.goals.empty_turns import no_answer
+        goal_wake = bool(getattr(event, "_goal_round", None)) or goal_wake_round(getattr(event, "message_id", None))[0]
+        unanswered = "" if no_evidence else no_answer(self._captured_turn_result(), goal_wake=goal_wake)
+        if (unanswered or final_text.strip()) and not no_evidence:
             hooks.insert(0, ("goal continuation", functools.partial(
                 self._post_turn_goal_continuation, stop_epoch=stop_epoch, user_message=_goal_reply(event, is_internal),
+                silent=unanswered == "silent",
                 turn_received_at=getattr(event, "_received_at", None))))
         for label, hook in hooks:
             try:
                 # Both hooks may defer a notice into this turn's post-delivery slot: each needs
                 # the turn's generation or the chained bubble cleanup loses it.
                 await hook(session_entry=session_entry, source=source,
-                           final_response="" if no_evidence or empty else final_text,
+                           final_response="" if no_evidence or unanswered else final_text,
                            run_generation=turn_run_generation(event))
             except Exception as exc:
                 logger.debug("%s hook failed: %s", label, exc)

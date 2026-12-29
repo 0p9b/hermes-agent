@@ -25,7 +25,7 @@ from persistence.core.errors import AuthorityRefusal
 _CALLS = {
     "goal": frozenset({"state", "set", "pause", "resume", "clear", "mark_done", "add_subgoal", "remove_subgoal",
                        "clear_subgoals", "add_gate", "remove_gate", "clear_gates", "wait_on", "wait_on_session",
-                       "wait_for_seconds", "stop_waiting", "is_waiting", "evaluate_after_turn", "start_blocker_verify", "abandon_blocker_verify", "command"}),
+                       "wait_for_seconds", "stop_waiting", "is_waiting", "note_reply", "evaluate_after_turn", "start_blocker_verify", "abandon_blocker_verify", "command"}),
     "loop": frozenset({"state", "set", "pause", "resume", "clear", "fire_tick", "abandon_tick", "complete_tick",
                        "goal_blocks_tick"}),
     "heartbeat": frozenset({"state", "set", "pause", "resume", "clear", "due_prompt", "abandon_fire"}),
@@ -100,6 +100,7 @@ def _special(mgr, kind, target, call, args, kwargs):
                                                user_initiated=kwargs.get("user_initiated") is True,
                                                user_message=reply,
                                                verify_at=kwargs.get("verify_at") or 0.0,
+                                               silent=kwargs.get("silent") is True,
                                                count_reply_misses=bool(kwargs.get("count_reply_misses", True)))
             if mgr.superseded:
                 decision = mgr.continue_after_edit(decision) or decision

@@ -1362,7 +1362,7 @@ class GoalManager:
         # A passing gate may already have persisted this turn before the judge started.
         self._judged, self.superseded = _identity(current), False
         current.turns_used, current.last_turn_at = self._state.turns_used, self._state.last_turn_at
-        current.gates = self._state.gates
+        current.gates, current.consecutive_empty_turns = self._state.gates, self._state.consecutive_empty_turns
         if decision.get("verdict") == "gate_failed":
             current.status, current.paused_reason = self._state.status, self._state.paused_reason
             self._state = current
@@ -1827,11 +1827,13 @@ class GoalManager:
         self._save()
         return _decision("paused", False, None, "needs_user", reason, "")
 
+    note_reply = empty_turns.note_reply
+
     def evaluate_after_turn(
         self, last_response: str, *, user_initiated: bool = True,
         background_processes: Optional[list[dict[str, Any]]] = None,
         active_delegations: int = 0, count_reply_misses: bool = True,
-        user_message: str = "", verify_at: float = 0.0,
+        user_message: str = "", verify_at: float = 0.0, silent: bool = False,
     ) -> dict[str, Any]:
         """Run gates + judge and update state. Return a decision dict (``status``, ``should_continue``,
         ``continuation_prompt``, ``verdict``, ``reason``, ``message``). Both real user prompts and our
@@ -1840,8 +1842,8 @@ class GoalManager:
         Work policy (every surface): while this session's subagents owe a result the goal HOLDS: no
         judge call, no turn counted, no continuation; the turn delivering the last result re-runs
         this and resumes. ``active_delegations`` is the caller's count (max'd with the manager's own).
-        ``background_processes`` is accepted for old callers and ignored: background terminal
-        processes never hold or wake the goal; an explicit ``/goal wait`` is the only process wait."""
+        ``background_processes`` is ignored: only an explicit ``/goal wait`` waits on a process.
+        An empty ``last_response`` is an unanswered turn, ``silent`` one that owed no answer (``empty_turns``)."""
         state = self._state
         if verify_at and not self.awaiting_user():
             return _decision(state.status if state else None, False, None, "superseded",
@@ -1854,19 +1856,20 @@ class GoalManager:
         if state is None or state.status != "active":
             return _decision(state.status if state else None, False, None, "inactive", "no active goal", "")
 
+        if answered := bool(last_response.strip()):
+            self.note_reply()
         # Parked on a live process or an unexpired deadline: quiesce without burning a turn.
-        if self.is_waiting():
-            return self._waiting_decision(state)
+        held = self._waiting_decision(state) if self.is_waiting() else None
         del background_processes  # never a /goal input (see docstring)
-        live = max(int(active_delegations or 0), count_active_delegations(self.session_id))
-        if live > 0:
-            return self._subagents_decision(live)
+        if held is None and (live := max(int(active_delegations or 0), count_active_delegations(self.session_id))) > 0:
+            held = self._subagents_decision(live)
+        if held or silent:
+            return held if held and answered else empty_turns.quiet(self, held)
 
         state.turns_used += 1
         state.last_turn_at = time.time()
-        if not last_response.strip():
+        if not answered:
             return empty_turns.decide(self, state)
-        state.consecutive_empty_turns = 0
 
         # Gates run BEFORE the judge: a failing gate is deterministic evidence the goal is not done,
         # so the judge is skipped and the gate's output drives the next turn (same turn budget).

@@ -34,17 +34,21 @@ def test_third_empty_turn_in_a_row_pauses_and_a_real_reply_or_resume_restarts_th
     assert (paused["status"], paused["should_continue"], judge.call_count) == ("paused", False, 1)
     GoalManager(sid).resume()
     assert turn("")["should_continue"] is True
+    GoalManager(sid).wait_for_seconds(600)  # a reply the judge never sees still ends the streak
+    turn("still waiting on the build")
+    assert GoalManager(sid).state.consecutive_empty_turns == 0
 
 
 @pytest.mark.parametrize("surface", ["gateway", "cli", "tui"])
 def test_surfaces_count_an_empty_turn_and_never_judge_its_notice(judge, monkeypatch, surface):
-    """Both ways a turn ends empty (the notice after retries, the quiet end of an automatic turn) reach
-    the count on every surface. A failed or stopped turn with the same exit reason does not."""
+    """An empty turn reaches the count on every surface: the notice after retries, and on the gateway the
+    quiet end of the goal's own wake. A failed turn does not, nor does a background notice the model had
+    nothing to add to: that one only restarts a loop nothing holds, and says nothing."""
     sid = "empty-" + surface
     GoalManager(sid).set("write the file")
     notices = []
 
-    def finish(reason, text, **flags):
+    def finish(reason, text, wake=None, **flags):
         result = {"final_response": text, "completed": True, "turn_exit_reason": reason, **flags}
         if surface == "gateway":
             from gateway.config import Platform
@@ -66,7 +70,8 @@ def test_surfaces_count_an_empty_turn_and_never_judge_its_notice(judge, monkeypa
             token = execution_result.set({"result": result})
             try:
                 asyncio.run(runner._run_post_turn_hooks(
-                    agent_result=text, source=SimpleNamespace(platform=Platform.TELEGRAM, chat_id="c"), is_internal=False))
+                    agent_result=text, source=SimpleNamespace(platform=Platform.TELEGRAM, chat_id="c"), is_internal=False,
+                    event=SimpleNamespace(message_id=wake)))
             finally:
                 execution_result.reset(token)
             return runner._queue_goal_continuation.await_count
@@ -77,21 +82,24 @@ def test_surfaces_count_an_empty_turn_and_never_judge_its_notice(judge, monkeypa
             cli._goal_manager = GoalManager(sid)
             cli.conversation_history = [{"role": "assistant", "content": "an earlier reply"}]
             cli._chat_resolve_interrupt(SimpleNamespace(result=result), None, None, text)
+            monkeypatch.setattr("cli._cprint", notices.append)
             cli._maybe_continue_goal_after_turn()
             return cli._pending_input.qsize()
         from tui_gateway import server
-        monkeypatch.setattr(server, "_emit", lambda *a, **k: None)
+        monkeypatch.setattr(server, "_emit", lambda *a, **k: notices.append(a))
         status = "interrupted" if flags.get("interrupted") else "error" if flags.get("failed") else "complete"
         return int(bool(server._goal_followup_after_turn("tab", {"session_key": sid}, result, status, text)))
 
     assert finish("empty_response_exhausted", NOTICE, failed=True) == 0
     assert GoalManager(sid).state.turns_used == 0
-    if surface == "gateway":  # a goal on hold stays quiet when a background notice needs no reply
-        GoalManager(sid).wait_for_seconds(600)
-        assert finish("notification_no_reply", "") == 0 and not notices
-        GoalManager(sid).stop_waiting()
-    assert finish("empty_response_exhausted", NOTICE) == 1
-    assert finish("notification_no_reply", "") == 1
+    GoalManager(sid).wait_for_seconds(600)
     assert finish("notification_no_reply", "") == 0
+    GoalManager(sid).stop_waiting()
+    assert [finish("notification_no_reply", "") for _ in range(3)] == [1, 1, 1]
+    assert GoalManager(sid).state.turns_used == 0 and not notices
+    assert finish("empty_response_exhausted", NOTICE) == 1
+    wake = ("notification_no_reply", "", '["goal-continuation", "k", "round:1"]') if surface == "gateway" else ("empty_response_exhausted", NOTICE)
+    assert finish(*wake) == 1
+    assert finish(*wake) == 0
     assert GoalManager(sid).state.status == "paused"
     judge.assert_not_called()

@@ -8,15 +8,37 @@ from __future__ import annotations
 from typing import Any
 
 MAX_CONSECUTIVE_EMPTY_TURNS = 3
-# ``turn_exit_reason`` of a turn the model answered with nothing: retries spent on a person's message
-# (the final text is then the runtime's "no reply" notice), or an empty reply to an automatic prompt.
-_EMPTY_EXITS = frozenset({"empty_response_exhausted", "notification_no_reply"})
 
 
-def ended_empty(result: Any) -> bool:
-    """Whether a turn that ran to its end got no answer. A failed or stopped turn never counts."""
-    return (isinstance(result, dict) and result.get("turn_exit_reason") in _EMPTY_EXITS
-            and not result.get("failed") and not result.get("interrupted"))
+def no_answer(result: Any, *, goal_wake: bool = False) -> str:
+    """``"empty"``: the model owed the goal an answer and gave none. ``"silent"``: it had nothing to add
+    to a background notice, which is no goal turn. ``""``: anything else, a failed or stopped turn too.
+
+    An empty reply to a prompt runs the retries first (the final text is then the runtime's "no reply"
+    notice). An internal wake ends quietly at once, whether a notice or a goal continuation: only the
+    gateway sends continuations that way, so it says which (``goal_wake``)."""
+    if not isinstance(result, dict) or result.get("failed") or result.get("interrupted"):
+        return ""
+    reason = result.get("turn_exit_reason")
+    if reason == "notification_no_reply":
+        return "empty" if goal_wake else "silent"
+    return "empty" if reason == "empty_response_exhausted" else ""
+
+
+def note_reply(mgr: Any) -> None:
+    """A real reply ends the streak of empty turns, judged or not (``GoalManager.note_reply``)."""
+    if mgr.state is not None and mgr.state.consecutive_empty_turns:
+        mgr.state.consecutive_empty_turns = 0
+        mgr._save()
+
+
+def quiet(mgr: Any, held: dict[str, Any] | None) -> dict[str, Any]:
+    """An unanswered turn that costs and says nothing: under a hold it changed nothing, and a silent notice
+    only restarts a loop nothing holds (a goal held for subagents has no continuation waiting)."""
+    from hermes_cli.goals.manager import _decision
+    if held:
+        return dict(held, message="")
+    return _decision("active", True, mgr.next_continuation_prompt(), "silent", "nothing to add to a notice", "")
 
 
 def decide(mgr: Any, state: Any) -> dict[str, Any]:

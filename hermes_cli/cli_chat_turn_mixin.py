@@ -234,7 +234,7 @@ class CLIChatTurnMixin:
         set_secret_capture_callback(self._secret_capture_callback)
         # Reset per turn; only a real interrupt flips it, so early returns leave it False.
         self._last_turn_interrupted = False
-        self._last_turn_failed = self._last_turn_empty = False
+        self._last_turn_failed, self._last_turn_no_answer = False, ""
         if getattr(self, "_abandoned_turn", None) is not None:
             waited = wait_for_abandoned_turn(self)
             # The TUI still shows a turn running while the wait is up, so anything typed then sits in
@@ -916,8 +916,8 @@ class CLIChatTurnMixin:
         self._last_turn_interrupted = _interrupted_this_turn
         # ... and on a failed one (a refused turn, a provider error): nothing to judge.
         self._last_turn_failed = bool(turn.result and turn.result.get("failed"))
-        from hermes_cli.goals.empty_turns import ended_empty
-        self._last_turn_empty = ended_empty(turn.result)
+        from hermes_cli.goals.empty_turns import no_answer
+        self._last_turn_no_answer = no_answer(turn.result)
         if _interrupted_this_turn:
             pending_message = turn.result.get("interrupt_message") or interrupt_msg
             _show_interrupt_marker = bool(response and pending_message)
