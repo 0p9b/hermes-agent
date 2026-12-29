@@ -11,6 +11,6 @@ const corpus: [string, string][] = JSON.parse(
   readFileSync(resolve(__dirname, '../../../../tests/fixtures/instant_title_corpus.json'), 'utf8')
 )
 
-it.each([...corpus, ['/skin ***really*** dark', 'really dark']])('names a draft past its markup: %j', (text, expected) => {
+it.each([...corpus, ['/skin `really` dark', 'really dark']])('names a draft past its markup: %j', (text, expected) => {
   expect(deriveDraftTitle(text)).toBe(expected)
 })

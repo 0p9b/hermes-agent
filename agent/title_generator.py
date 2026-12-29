@@ -423,29 +423,32 @@ def _strip_title_prefix(text: str) -> str:
 
 # Markdown that is syntax, not topic. An opener that starts with an image, a heading or a list
 # marker would otherwise be titled after the markup — ``![](https://…/a.png)`` names the session
-# after a URL. Mirrors ``apps/desktop/src/lib/draft-title.ts::stripInlineMarkdown``.
-_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-_MD_CODE_RE = re.compile(r"`+([^`]+)`+")
-# A run of the same delimiter wrapping a word; a delimiter beside whitespace (``a * b``) is not
-# emphasis, and neither is an underscore inside a word (``snake_case``) or a dotted name (``__init__.py``).
-_MD_STAR_EMPHASIS_RE = re.compile(r"(\*{1,3}|~~)(?![\s*~])(.+?)(?<![\s*~])\1")
-_MD_UNDERSCORE_EMPHASIS_RE = re.compile(r"(?<![\w.])(_{1,3})(?![\s_])((?:[^_]|(?<=[^\W_])_(?=[^\W_]))+?)(?<!\s)\1(?!\w|\.\w)")
-_MD_LINE_PREFIX_RE = re.compile(r"^(?:#{1,6}\s+|>\s*|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?)+")
+# after a URL. Emphasis stays as typed: ``2**8``, ``src/**/*.ts`` and ``__init__`` use the same
+# characters. Mirrors ``apps/desktop/src/lib/draft-title.ts::stripInlineMarkdown``.
+_MD_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# ``word[key](arg)`` and ``vec![a](b)`` are code; a link or an image never touches the word before it.
+_MD_IMAGE_RE = re.compile(r"(?<!\w)!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+_MD_LINK_RE = re.compile(r"(?<![\w!])\[([^\[\]]*[^\[\]\s][^\[\]]*)\]\(\s*(?:mailto:|[^\s()]*/)(?:[^()]|\([^()]*\))*\)")
+_MD_LINE_PREFIX_RE = re.compile(r"^(?:#{1,6}\s+|>\s+|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?)+")
+# Stands in for a code span while the other rules run; a noncharacter, so no real text holds it.
+_CODE_MARK = "\uffff"
 
 
 def strip_inline_markdown(line: str) -> str:
-    """Plain text of one Markdown line: image → its alt text, link → its label, code → its content,
-    emphasis unwrapped, leading heading/quote/list markers dropped. Bare ``*``/``_`` that do not pair
-    around a word (``a * b``, ``snake_case``) are untouched."""
-    text = _MD_LINE_PREFIX_RE.sub("", line)
-    text = _MD_IMAGE_RE.sub(lambda m: m.group(1), text)
-    text = _MD_LINK_RE.sub(lambda m: m.group(1), text)
-    text = _MD_CODE_RE.sub(lambda m: m.group(1), text)
-    previous = None
-    while previous != text:  # nested emphasis (***bold italic***, **_both_**) unwraps one layer per pass
-        previous = text
-        text = _MD_UNDERSCORE_EMPHASIS_RE.sub(lambda m: m.group(2), _MD_STAR_EMPHASIS_RE.sub(lambda m: m.group(2), text))
+    """Plain text of one Markdown line: image → its alt text, link to a URL or path → its label, leading
+    heading/quote/list markers dropped. A code span loses its backticks and is otherwise literal."""
+    spans: list[str] = []
+
+    def set_aside(match: re.Match[str]) -> str:
+        if match.group(2).isspace():  # "` `" would vanish
+            return match.group(0)
+        spans.append(match.group(2))
+        return f"{_CODE_MARK}{len(spans) - 1}{_CODE_MARK}"
+
+    text = _MD_CODE_RE.sub(set_aside, line.replace(_CODE_MARK, ""))
+    text = _MD_LINE_PREFIX_RE.sub("", text)
+    text = _MD_LINK_RE.sub(r"\1", _MD_IMAGE_RE.sub(r"\1", text))
+    text = re.sub(f"{_CODE_MARK}([0-9]+){_CODE_MARK}", lambda m: spans[int(m.group(1))], text)
     return " ".join(text.split())
 
 
@@ -458,14 +461,21 @@ def _first_prose_line(text: str) -> str:
     opens with a code fence (```json, ~~~py) or a bare fence would otherwise be titled after the
     delimiter itself — every such session collides on the same name and accumulates a "#N" suffix
     from the lineage deduper — and a line that is only markup (an alt-less image) is skipped the same
-    way. The model's own title output keeps ``_first_line``: its *emphasis* is deliberate (#83903)."""
+    way. A line inside an open fence is code and stays as typed. When nothing is left, the first line
+    stands. The model's own title output keeps ``_first_line``: its *emphasis* is deliberate (#83903)."""
+    fence = ""  # the delimiter that opened the current code block
     for raw in text.splitlines():
-        if not raw.strip() or _is_fence_line(raw):
+        line = raw.strip()
+        if _is_fence_line(raw):
+            if not fence:
+                fence = line[:len(line) - len(line.lstrip(line[0]))]
+            elif line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
             continue
-        line = strip_inline_markdown(raw.lstrip())
+        line = line if fence else strip_inline_markdown(raw.lstrip())
         if line:
             return line
-    return ""
+    return _first_line(text)
 
 
 def _extract_json_title(raw: str) -> tuple[Optional[str], bool]:

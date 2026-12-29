@@ -1027,9 +1027,9 @@ class TestDeriveTitleReadsPastMarkdown:
     """The instant title names the topic, never the markup around it.
 
     Fence delimiters (12 production sessions were named ``` / ```json, colliding up to "#10"),
-    images (a session named after an image URL), headings, list and quote markers, links,
-    inline code and emphasis are syntax, not intent. Delimiters that are not markup (``a * b``,
-    ``snake_case``, ``*args``) must come through untouched.
+    images (a session named after an image URL), headings, list and quote markers, links and the
+    backticks around code are syntax, not intent. Code, operators, globs and dunder names must come
+    through untouched, so emphasis is never stripped.
     """
 
     # The same file drives apps/desktop/src/lib/draft-title.test.ts, so the draft label and the stored title agree.
