@@ -33,7 +33,8 @@ from agent.display import (
     tool_row_emoji as _tool_row_emoji,
 )
 from agent.interrupt_control import (
-    _REASON_USER_INTERRUPT, cancellation_cause, cancellation_metadata, inherit_pending_stop, interrupt_skip_wording,
+    _REASON_USER_INTERRUPT, cancellation_cause, cancellation_metadata, inherit_pending_stop, inherit_pending_yield,
+    interrupt_skip_wording,
 )
 from session_rules.turns import coalesce_tool_call_id
 from agent.onboarding import observe_tool_result as observe_onboarding_result
@@ -564,6 +565,7 @@ def _registered_tool_worker(agent):
         agent._tool_worker_threads.add(tid)
     try:
         inherit_pending_stop(agent, tid)
+        inherit_pending_yield(agent, tid)
         yield tid
     finally:
         with agent._tool_worker_threads_lock:
