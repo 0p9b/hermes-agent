@@ -686,7 +686,9 @@ the ladder is exhausted the job is retired with a normal failure alert.
 Pausing a reminder while a re-run is waiting and resuming it keeps the re-run (if
 its time passed during the pause, it runs right after you resume). Giving the
 reminder a new time starts a fresh ladder. A re-run that comes due while Hermes
-is not running follows the usual two-minute one-shot grace.
+is not running follows the usual two-minute one-shot grace: past it the reminder
+is recorded as missed and removed, and you get the failure alert that was held
+for the re-run (with `--catch-up on` it runs late instead).
 
 ```yaml
 cron:

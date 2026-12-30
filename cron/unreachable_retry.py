@@ -253,6 +253,34 @@ def resumed_oneshot_rung(job: dict[str, Any]) -> dict[str, Any]:
     return {"next_run_at": at, STATE_KEY: {**state, "at": at}}
 
 
+def send_held_failure_notice(job: dict[str, Any]) -> None:
+    """Queue the failure notice ``will_retry`` held, for a one-shot retired because its parked re-run
+    was missed; no-op for any other missed job. Same lane, incident ack and cooldown as a failed
+    run's notice. Best-effort: the removal is already saved."""
+    state = job.get(STATE_KEY)
+    if not state:
+        return
+    from cron import scheduler as sched  # late: the scheduler imports this module
+    from cron.delivery_queue import enqueue
+    from cron.jobs import _job_output_dir
+    from cron.scheduler_failure_copy import missed_rerun_notice
+
+    try:
+        error = str(job.get("last_error") or "")
+        withheld, incident_id = sched._upsert_incident_for_failure(
+            job, error, output_file=_job_output_dir(job["id"]))  # None would blank the run's pointer
+        lane = sched._normalize_deliver_value(sched._delivery_lane_value(job, for_failure=True))
+        if withheld or lane == "local" or sched._origin_unresolved(job, for_failure=True):
+            return
+        # The failed run's id, so an Inbox lane files the notice into that run's session.
+        run_id = next(reversed(job.get("canonical_completions") or []), None)
+        enqueue(f"{job['id']}:{state.get('at')}:missed-rerun",
+                dict(job, execution_id=run_id, _failure_incident_id=incident_id),
+                missed_rerun_notice(job.get("name") or job["id"], job["id"], error), for_failure=True)
+    except Exception:
+        logger.warning("Job '%s': could not queue its held failure notice", job.get("id"), exc_info=True)
+
+
 def clear_state(job: dict[str, Any]) -> None:
     """A run got past the transient gate (any outcome), or an edit replaced the occurrence the
     ladder belonged to: the ladder resets."""

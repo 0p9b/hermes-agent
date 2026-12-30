@@ -193,6 +193,44 @@ def test_parked_oneshot_rerun_survives_pause_and_resets_on_edit(tmp_cron_home, m
     assert fail_offline()[ur.STATE_KEY]["attempt"] == 1, "the new time gets its own re-runs"
 
 
+def test_missed_parked_rerun_sends_the_held_failure_notice_once(tmp_cron_home, monkeypatch):
+    """Hermes off until the parked re-run is past the one-shot grace: the job is retired as missed and
+    the held notice goes out once on the failure lane. An acknowledged incident and a one-shot that
+    never ran stay quiet."""
+    from cron import incidents
+    from cron.jobs import claim_dispatch
+
+    clock = [datetime.now(UTC)]
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: clock[0])
+    monkeypatch.setattr(ur, "_hermes_now", lambda: clock[0])
+    sent = []
+    monkeypatch.setattr(sched, "_deliver_result", lambda job, text, **kw: sent.append(
+        (job["name"], sched._delivery_lane_value(job, for_failure=kw["for_failure"]), text)))
+
+    error = "ConnectError: refused"
+    ids = {}
+    for name in ("remind me", "acked", "never ran"):
+        job = create_job(name, _iso(clock[0] + timedelta(seconds=30)), name=name,
+                         deliver="telegram:1", failure_deliver="telegram:2")
+        ids[name] = job["id"]
+        if name != "never ran":
+            assert claim_dispatch(job["id"])
+            incident_id, _ = incidents.upsert_incident(job["id"], error)  # as the held run books it
+            assert mark_job_run(job["id"], False, error, model_unreachable=True)
+            if name == "acked":
+                assert incidents.ack_incident(incident_id)
+
+    clock[0] += timedelta(hours=1)
+    for _ in range(2):
+        assert get_due_jobs() == []
+        sched.drain_delivery_queue(None, None)
+    assert load_jobs() == []
+    assert [(name, lane) for name, lane, _ in sent] == [("remind me", "telegram:2")]
+    assert "will not run again" in sent[0][2]
+    booked = [i for i in incidents.list_incidents() if i["job_id"] == ids["remind me"]]
+    assert [i["state"] for i in booked] == ["alerted"] and ids["remind me"] in booked[0]["output_file"]
+
+
 @pytest.mark.parametrize("rung_tail", ["finish", "crash", "worker", "ownership_lost"])
 def test_ladder_reruns_do_not_spend_extra_repeat_budget(tmp_cron_home, monkeypatch, rung_tail):
     """A ladder re-run repeats an occurrence that already counted toward ``repeat``, so it must
