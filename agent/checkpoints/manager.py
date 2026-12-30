@@ -1090,12 +1090,14 @@ class CheckpointManager:
         changed = [rel for rel in names_out.split("\x00") if rel]
         ignored = config_ignored(abs_dir, changed)
         for rel in changed:
+            if rel in ignored:  # left alone, but not reported as a hand-edit that --all would restore
+                continue
             abs_path = Path(abs_dir) / rel
             entry = ledger.get(str(abs_path))
             recorded = entry.get("sha256") if isinstance(entry, dict) else None
-            if recorded is None or rel in ignored:
-                # Hermes never wrote this file (or the ledger predates it), or
-                # the user's git config ignores it: do not touch it in safe mode.
+            if recorded is None:
+                # Hermes never wrote this file (or the ledger predates it) —
+                # do not touch it in safe mode.
                 skipped.append(rel)
                 continue
             current = _hash_file(abs_path)
@@ -1592,8 +1594,10 @@ class CheckpointManager:
         # A checkpoint taken before the store was excluded holds a copy of it: never check
         # that out over the live store (it would rewind refs to the captured ones).
         targets = ["--", file_path or ".", *_exclude_store_args(store.parent, abs_dir)[1:]]
-        ignored = set() if file_path else config_ignored(
-            abs_dir, [r.split("\t", 1)[1] for r in tree_out.split("\x00") if "\t" in r])
+        paths = [] if file_path else [r.split("\t", 1)[1] for r in tree_out.split("\x00") if "\t" in r]
+        ignored = config_ignored(abs_dir, paths)
+        if paths and ignored.issuperset(paths):
+            return True, ""  # git refuses a checkout whose every path is excluded
         spec_file: Optional[Path] = None
         if ignored:
             spec_file = self._write_exclude_pathspec(sorted(ignored) + _store_pathspecs(store.parent, abs_dir))
