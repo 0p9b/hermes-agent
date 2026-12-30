@@ -60,6 +60,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 from agent.checkpoints.candidates import count_candidates
+from agent.checkpoints.user_ignores import config_ignored
 from hermes_constants import get_hermes_home
 from hermes_cli._subprocess_compat import selected_git_env, windows_hide_flags
 from hermes_platform.resolver.git import resolve_usable_git
@@ -1086,7 +1087,11 @@ class CheckpointManager:
                     "ledger_empty": True}
         restore: list[str] = []
         skipped: list[str] = []
-        for rel in filter(None, names_out.split("\x00")):
+        changed = [rel for rel in names_out.split("\x00") if rel]
+        ignored = config_ignored(abs_dir, changed)
+        for rel in changed:
+            if rel in ignored:
+                continue
             abs_path = Path(abs_dir) / rel
             entry = ledger.get(str(abs_path))
             recorded = entry.get("sha256") if isinstance(entry, dict) else None
@@ -1548,11 +1553,23 @@ class CheckpointManager:
             # A checkpoint taken before the store was excluded holds a copy of it: never check
             # that out over the live store (it would rewind refs to the captured ones).
             store_excludes = _exclude_store_args(store.parent, abs_dir)[1:]
-            ok, _stdout, err = _run_git(
-                ["checkout", commit_hash, "--", file_path if file_path else ".", *store_excludes],
-                store, abs_dir, timeout=_GIT_TIMEOUT * 2,
-                index_file=index_file,
-            )
+            ignored = set() if file_path else config_ignored(
+                abs_dir, [r.split("\t", 1)[1] for r in tree_out.split("\x00") if "\t" in r])
+            targets = ["--", file_path if file_path else ".", *store_excludes]
+            spec_file: Optional[Path] = None
+            if ignored:
+                spec_file = self._write_exclude_pathspec(
+                    sorted(ignored) + _store_pathspecs(store.parent, abs_dir))
+                targets = [f"--pathspec-from-file={spec_file}", "--pathspec-file-nul"]
+            try:
+                ok, _stdout, err = _run_git(
+                    ["checkout", commit_hash, *targets],
+                    store, abs_dir, timeout=_GIT_TIMEOUT * 2,
+                    index_file=index_file,
+                )
+            finally:
+                if spec_file is not None:
+                    _unlink_quiet(spec_file)
 
         if not ok:
             return {"success": False, "error": f"Restore failed: {err}",
@@ -1830,7 +1847,7 @@ class CheckpointManager:
             if oversize:
                 # git refuses command-line pathspecs beside --pathspec-from-file, so the
                 # store self-exclusion rides in the same file.
-                oversize_pathspec = self._write_oversize_pathspec(
+                oversize_pathspec = self._write_exclude_pathspec(
                     oversize + _store_pathspecs(store.parent, working_dir))
                 add_args = ["add", "-A"]
                 add_args.extend([
@@ -1871,8 +1888,8 @@ class CheckpointManager:
         return oversize, tracked
 
     @staticmethod
-    def _write_oversize_pathspec(paths: list[str]) -> Path:
-        """Write NUL-delimited literal excludes suitable for ``git add``."""
+    def _write_exclude_pathspec(paths: list[str]) -> Path:
+        """Write NUL-delimited literal excludes for ``git add`` or ``git checkout``."""
         fd, raw_path = tempfile.mkstemp(prefix="hermes-checkpoint-", suffix=".pathspec")
         path = Path(raw_path)
         try:
