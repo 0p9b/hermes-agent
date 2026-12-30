@@ -6,7 +6,7 @@ import re
 import pytest
 from rich.console import Console
 
-ANSWER = r"""If $x \leq y$ then \alpha \to \beta, see `\to` and C:\in\data.
+ANSWER = r"""If $x \leq y$ then \alpha \to \beta, see `\to`, ``\pi`` and C:\in\data.
     - nested $a \neq b$
 
 | rule | $p \geq q$ |
@@ -18,7 +18,7 @@ ANSWER = r"""If $x \leq y$ then \alpha \to \beta, see `\to` and C:\in\data.
 $x \leq y$
 ```
 Last \infty"""
-MATH = ("x ≤ y then α → β", r"C:\in\data", "nested a ≠ b", "p ≥ q", "$395k vs $483k", r"a \to b", r"$x \leq y$", "Last ∞")
+MATH = ("x ≤ y then α → β", r"\pi", r"C:\in\data", "nested a ≠ b", "p ≥ q", "$395k vs $483k", r"a \to b", r"$x \leq y$", "Last ∞")
 
 
 def _plain(text: str) -> str:

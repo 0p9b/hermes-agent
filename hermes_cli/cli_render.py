@@ -381,7 +381,7 @@ def _rich_text_from_ansi(text: str) -> _RichText:
     return _RichText.from_ansi(text or "")
 
 
-_INLINE_CODE_RE = re.compile(r"(`[^`]*`)")
+_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # a run of backticks closes on an equal run
 
 
 def math_as_unicode(text: str, fence: tuple[str, int] | None = None) -> tuple[str, tuple[str, int] | None]:
@@ -396,8 +396,13 @@ def math_as_unicode(text: str, fence: tuple[str, int] | None = None) -> tuple[st
         is_code, fence = _next_fence(row, fence)
         if is_code and fence is None and _LIST_MARKER_RE.match(row.lstrip()):
             is_code = False  # a nested list item is indented like code
-        rows.append(row if is_code or "\\" not in row else "".join(
-            part if part.startswith("`") else normalize_latex_macros(part) for part in _INLINE_CODE_RE.split(row)))
+        if not is_code and "\\" in row:
+            parts, pos = [], 0
+            for span in _INLINE_CODE_RE.finditer(row):
+                parts += [normalize_latex_macros(row[pos:span.start()]), span.group()]
+                pos = span.end()
+            row = "".join(parts) + normalize_latex_macros(row[pos:])
+        rows.append(row)
     return "\n".join(rows), fence
 
 
