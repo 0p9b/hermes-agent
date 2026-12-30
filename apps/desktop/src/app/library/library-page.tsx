@@ -61,8 +61,8 @@ function findPreviewMarkdown(
   return rows.find(item => item.id === preview && isMarkdownItem(item)) ?? null
 }
 
-const isPreviewMissing = (preview: null | string, previewIndex: number, previewMarkdown: ArtifactRecord | null) =>
-  preview !== null && previewIndex < 0 && previewMarkdown === null
+const isPreviewMissing = (preview: null | string, items: readonly ArtifactRecord[]) =>
+  preview !== null && !items.some(item => item.id === preview)
 
 function LibrarySkeleton({ label }: { label: string }) {
   return (
@@ -295,9 +295,10 @@ export function LibraryPage(props: ComponentProps<'section'>) {
 
   const previewMarkdown = findPreviewMarkdown(preview, previewIndex, rows)
 
-  // The previewed item left the list (a refresh dropped its chat): close it here, so neither view
-  // reopens by itself should the item come back.
-  if (isPreviewMissing(preview, previewIndex, previewMarkdown)) {
+  // The previewed item left the Library (a refresh dropped its chat): close it here, so neither view
+  // reopens by itself should the item come back. The shown list cannot tell: a cleared search and a
+  // new tab reach it a render late.
+  if (isPreviewMissing(preview, items)) {
     closePreview()
   }
   const selectTab = useCallback(
@@ -376,6 +377,8 @@ export function LibraryPage(props: ComponentProps<'section'>) {
       escapeClears
       inputRef={searchRef}
       onChange={value => {
+        // A preview this list no longer shows must not come back with the next search.
+        setPreview(null)
         setQueries(current => ({ ...current, [tab]: value }))
         setPages(current => ({ ...current, [tab]: 1 }))
       }}
