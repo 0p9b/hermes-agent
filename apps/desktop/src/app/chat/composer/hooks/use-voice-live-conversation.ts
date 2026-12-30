@@ -1436,7 +1436,7 @@ export function useVoiceLiveConversation({
 
       if (prompt && askedCard.isNew(prompt) && floorRef.current.free(now)) {
         askedCard.markAsked(prompt)
-        session.speak(delegationId, prompts?.speech(prompt) ?? prompt.question)
+        session.speak(delegationId, prompts?.speech(prompt) ?? prompt.question, true)
       }
 
       const note = progressNoteRef.current
@@ -1493,7 +1493,10 @@ export function useVoiceLiveConversation({
       const mayRelease = resultFlowingRef.current ? !floorRef.current.userTalking(now) : floorRef.current.free(now)
 
       if (unsaid.length > 0 && mayRelease) {
-        handOffs.handOver(unsaid, content => session.speak(delegationId, content))
+        // The newest sentence waits for the turn to end (replyHandOff), so the result has words left.
+        handOffs.handOver(unsaid, content =>
+          final ? session.speak(delegationId, content) : session.speak(delegationId, content, true)
+        )
         ledger.mark(unsaid)
         handOffs.userSpoke = false
         resultFlowingRef.current = true

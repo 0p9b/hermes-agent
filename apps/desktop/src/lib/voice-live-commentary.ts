@@ -20,6 +20,8 @@ interface Queued {
   content: string
   delegationId: null | string
   id: number
+  /** Said while the task still runs: it is not the task's result. */
+  interim: boolean
 }
 
 /** A reading: the hand-offs (`say` ids) it holds, what they say joined, and its progress. */
@@ -40,7 +42,7 @@ export class LiveCommentaryQueue {
   private timer: null | ReturnType<typeof setInterval> = null
 
   constructor(
-    private readonly send: (delegationId: null | string, content: string) => void,
+    private readonly send: (delegationId: null | string, content: string, interim: boolean) => void,
     private readonly utterancePending: () => boolean,
     /** A reading the voice never started: its hand-offs timed out unheard. */
     private readonly onAbandoned?: (ids: number[], delegationId: null | string, content: string) => void,
@@ -50,15 +52,15 @@ export class LiveCommentaryQueue {
 
   /** Hand `content` to the voice now, or once it has finished the reading it is voicing. Returns
    *  the hand-off's id, which `onStarted` / `onAbandoned` report it by. */
-  say(delegationId: null | string, content: string): number {
+  say(delegationId: null | string, content: string, interim = false): number {
     this.nextId += 1
     const id = this.nextId
 
     if (this.reading?.heard) {
-      this.queue.push({ content, delegationId, id })
+      this.queue.push({ content, delegationId, id, interim })
       this.arm()
     } else {
-      this.start(delegationId, content, [id])
+      this.start(delegationId, content, [id], interim)
     }
 
     return id
@@ -100,8 +102,8 @@ export class LiveCommentaryQueue {
   }
 
   /** Send now: content sent before the voice starts the reading in flight joins it. */
-  private start(delegationId: null | string, content: string, ids: number[]): void {
-    this.send(delegationId, content)
+  private start(delegationId: null | string, content: string, ids: number[], interim: boolean): void {
+    this.send(delegationId, content, interim)
 
     if (this.reading && this.reading.delegationId === delegationId) {
       this.reading.content = `${this.reading.content} ${content}`
@@ -143,13 +145,14 @@ export class LiveCommentaryQueue {
       return
     }
 
-    // Everything queued for that delegation is one reading.
+    // Everything queued for that delegation is one reading, and the result once any of it is.
     const batch = this.queue.filter(item => item.delegationId === next.delegationId)
     this.queue.splice(0, this.queue.length, ...this.queue.filter(item => item.delegationId !== next.delegationId))
     this.start(
       next.delegationId,
       batch.map(item => item.content).join(' '),
-      batch.map(item => item.id)
+      batch.map(item => item.id),
+      batch.every(item => item.interim)
     )
   }
 }

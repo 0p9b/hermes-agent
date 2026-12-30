@@ -214,8 +214,9 @@ export interface VoiceLiveTransport {
   start(history: LiveHistoryMessage[]): Promise<void>
   think(delegationId: null | string, content: string): void
   /** Returns the hand-off's id when the transport reports its readings (`onSpeechHeard` /
-   *  `onSpeechUnheard`); without one the hand-off counts as heard. */
-  speak(delegationId: null | string, content: string): number | void
+   *  `onSpeechUnheard`); without one the hand-off counts as heard. `interim`: Hermes is still on
+   *  the task, so this is not its result. */
+  speak(delegationId: null | string, content: string, interim?: boolean): number | void
   /** Say one short "still working" line now, from the latest status note (null: none yet). */
   progress(delegationId: null | string, note: null | string): void
   /** The start of a long answer was spoken: close it in a sentence or two and point to the chat. */
@@ -600,10 +601,13 @@ export class VoiceLiveSession implements VoiceLiveTransport {
   private clockLagMs: null | number = null
   /** Results wait here while the voice is still voicing the previous one (voice-live-commentary.ts). */
   private readonly commentary = new LiveCommentaryQueue(
-    (delegationId, content) => {
+    (delegationId, content, interim) => {
       this.relaying = true
       this.relayFromMs = this.callClockNow()
-      this.appendCommentary(delegationId, content)
+      // The vendor documents no event that ends a delegation, and says a null id's commentary aloud
+      // all the same; some GPT-Live-compatible servers end the task at the first commentary naming
+      // it. So only the result names it.
+      this.appendCommentary(interim ? null : delegationId, content)
     },
     () => this.utterances.pending,
     (ids, delegationId, content) => {
@@ -1007,8 +1011,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
 
   /** A result the voice should say aloud (GPT-Live is trained to paraphrase it; the persona's
    *  result policy asks for it as given): what it says next is that result. */
-  speak(delegationId: null | string, content: string): number {
-    return this.commentary.say(delegationId, content)
+  speak(delegationId: null | string, content: string, interim = false): number {
+    return this.commentary.say(delegationId, content, interim)
   }
 
   dropQueuedSpeech(ids?: readonly number[]): void {

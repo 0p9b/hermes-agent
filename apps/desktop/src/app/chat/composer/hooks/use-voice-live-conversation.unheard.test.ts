@@ -69,6 +69,10 @@ const idOf = (speak: ReturnType<typeof vi.fn>, content: string): number[] => {
   return [speak.mock.results[index].value as number]
 }
 
+/** What was handed over for task `id`, in order. */
+const handedFor = (speak: ReturnType<typeof vi.fn>, id: string) =>
+  speak.mock.calls.filter(([callId]) => callId === id).map(([callId, text]) => [callId, text])
+
 beforeEach(() => {
   transport.handlers.length = 0
   transport.sessions.length = 0
@@ -110,7 +114,7 @@ it('a finished answer the voice never started reading is offered once more, and 
   reply = voiceReply(false, ['a1', 'Lisbon is 14 degrees and clear.'])
   hook.rerender({ busy: false })
   await wait(2_000)
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd1')).toHaveLength(1)
+  expect(handedFor(session.speak, 'd1')).toHaveLength(1)
 
   // The transport gave up on that reading: the voice produced nothing for it.
   act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Lisbon is 14 degrees and clear.'), 'd1', 'Lisbon is 14 degrees and clear.'))
@@ -118,7 +122,7 @@ it('a finished answer the voice never started reading is offered once more, and 
   act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Lisbon is 14 degrees and clear.'), 'd1', 'Lisbon is 14 degrees and clear.'))
   await wait(2_000)
 
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd1')).toEqual([
+  expect(handedFor(session.speak, 'd1')).toEqual([
     ['d1', 'Lisbon is 14 degrees and clear.'],
     ['d1', 'Lisbon is 14 degrees and clear.']
   ])
@@ -142,7 +146,7 @@ it('a finished answer the voice never started reading is offered once more, and 
   act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'It is open. Yes. Doors at nine.'), 'd2', 'It is open. Yes. Doors at nine.'))
   await wait(2_000)
 
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd2')).toEqual([
+  expect(handedFor(session.speak, 'd2')).toEqual([
     ['d2', 'Yes.'],
     ['d2', 'It is open. Yes. Doors at nine.'],
     ['d2', 'It is open. Yes. Doors at nine.']
@@ -165,7 +169,7 @@ it('a finished answer the voice never started reading is offered once more, and 
   act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Second sentence.'), 'd3', 'Second sentence.'))
   await wait(2_000)
 
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd3')).toEqual([
+  expect(handedFor(session.speak, 'd3')).toEqual([
     ['d3', 'First sentence.'],
     ['d3', 'Second sentence.'],
     ['d3', 'Second sentence.']
@@ -196,7 +200,7 @@ async function mountCall() {
   })
   const handlers = transport.handlers.at(-1)!
   const session = transport.sessions.at(-1)!
-  const said = (id: string) => session.speak.mock.calls.filter(([callId]) => callId === id)
+  const said = (id: string) => handedFor(session.speak, id)
 
   /** A request whose finished answer `text` arrives after a moment of work. */
   const answer = async (id: string, words: string, text: string, startMs: number) => {

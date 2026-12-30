@@ -1838,7 +1838,7 @@ describe('Live voice while Hermes works', () => {
     await wait(3_000)
 
     expect(session.speak.mock.calls.filter(([, text]) => String(text).startsWith('Which table'))).toEqual([
-      ['d1', 'Which table should I book? Options: 1, 7 pm; 2, 8 pm.']
+      ['d1', 'Which table should I book? Options: 1, 7 pm; 2, 8 pm.', true]
     ])
 
     // The voice may also hand the answer off as a request: it is the card's answer, not a new task.

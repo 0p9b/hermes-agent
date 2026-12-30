@@ -618,3 +618,78 @@ describe('GPT-Live results handed over while it is reading', () => {
     ])
   })
 })
+
+describe('GPT-Live task ids', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // #179021: a GPT-Live-compatible server ends a task at the first commentary naming it. `prompt` is
+  // a card Hermes waits on mid-task, spoken before anything is written.
+  it('only the result names the task; what is said while Hermes works does not, and each sentence goes out once', async () => {
+    vi.useFakeTimers()
+    const { delegates, sent, userSays, voiceSays } = liveChannel()
+    const card = { choices: ['Seven', 'Eight'], key: 'c1', kind: 'clarify' as const, question: 'Seven or eight?', sessionId: 's1' }
+    let prompt: null | typeof card = null
+    let text = ''
+    let pending = true
+
+    const hook = renderHook(({ busy }) =>
+      useVoiceLiveConversation({
+        busy,
+        consumePendingResponse: () => { text = '' },
+        enabled: true,
+        onSubmit: vi.fn(),
+        pendingResponse: () => text
+          ? { bubbles: [{ correction: 0, id: 'm1', text }], corrections: 0, id: 'm1', pending, text }
+          : null,
+        seedHistory: () => [],
+        voicePrompts: { answer: async () => true, pending: () => prompt, speech: ({ question }) => question }
+      }), { initialProps: { busy: false } })
+
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const said = () =>
+      sent.filter(frame => frame.type === 'session.commentary.append').map(frame => [frame.delegation_id, frame.content])
+
+    /** The voice reads what it was handed. */
+    const read = async () => {
+      act(() => voiceSays('…'))
+      await wait(3_000)
+    }
+
+    await act(async () => { await hook.result.current.start() })
+    act(() => {
+      userSays('Check the webhook, then turn the tree off.', 1, 400)
+      delegates('d1')
+    })
+    hook.rerender({ busy: true })
+    await wait(4_000)
+    prompt = card
+    await wait(1_000)
+    await read()
+    prompt = null
+
+    text = 'The webhook endpoint works. Turning'
+    await wait(600)
+    await read()
+    text = 'The webhook endpoint works. Turning the tree off now. The'
+    await wait(600)
+    // Handed over while the voice still reads: queued, and the turn ends behind it.
+    act(() => voiceSays('Turning'))
+    text = 'The webhook endpoint works. Turning the tree off now. The plug answered. The tree is'
+    await wait(400)
+    text = 'The webhook endpoint works. Turning the tree off now. The plug answered. The tree is off.'
+    pending = false
+    hook.rerender({ busy: false })
+    await wait(1_500)
+    await read()
+    await wait(5_000)
+
+    expect(said()).toEqual([
+      [null, 'Seven or eight?'],
+      [null, 'The webhook endpoint works.'],
+      [null, 'Turning the tree off now.'],
+      ['d1', 'The plug answered. The tree is off.']
+    ])
+  })
+})
