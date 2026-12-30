@@ -239,6 +239,9 @@ export interface VoiceLiveHandlers {
   /** Live voice model asked Hermes for help. `context` is the recent transcript, newest last.
    *  GPT-Live relies on user transcripts; Gemini Live passes the explicit request/action via `options`. */
   onDelegation: (delegationId: string, context: LiveTranscriptFragment[], options?: VoiceLiveDelegationOptions) => Promise<void> | void
+  /** The user's last words got neither an answer nor a hand-off. `promised`: the voice said it would
+   *  do the work and never handed it over. Only the realtime sockets (Grok Voice, ElevenLabs) report it. */
+  onUnanswered?: (promised: boolean) => void
   /** Vendor-side error. `fatal` when the session is gone. */
   onError: (message: string, fatal: boolean) => void
   /** `session.closed` arrived (or the transport dropped without it). */

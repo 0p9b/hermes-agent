@@ -271,6 +271,23 @@ def test_a_tool_call_runs_only_once_its_item_completes_never_from_an_interrupted
         session.stop()
 
 
+def test_a_finished_call_without_a_status_runs_unless_its_response_was_cut(standin):
+    calls: list[str] = []
+    session = _connected(standin, on_function_call=lambda name, call_id, args: calls.append(call_id))
+    try:
+        for number, response in enumerate(({"status": "cancelled"}, {"status": "completed"}, {}), start=1):
+            response_id, item = f"r{number}", _call_item(f"c{number}", None)
+            del item["status"]
+            standin.push({"type": "response.created", "response": {"id": response_id}})
+            standin.push(_arguments_done(f"c{number}", response_id))
+            standin.push({"type": "response.output_item.done", "response_id": response_id, "item": item})
+            standin.push({"type": "response.done", "response": {"id": response_id, **response}})
+        wait_until(lambda: "c3" in calls, what="the calls without a status")
+        assert calls == ["c2", "c3"]
+    finally:
+        session.stop()
+
+
 def _turns(standin):
     return [e for e in standin.received if _forced(e) or e.get("type") == "response.create"]
 

@@ -325,14 +325,16 @@ class _SounddeviceMic:
 
 
 class _CompletedToolCalls:
-    """Which function calls may run: only those whose item finished ``completed``. A call in a
-    response the user interrupted ends ``cancelled``/``incomplete`` and must not start work. The
-    completed item arrives as ``response.output_item.done``; the response's own terminal status
-    settles calls known only from ``response.function_call_arguments.done``. Each call id runs at
-    most once. The Python twin of the Desktop's ``CompletedToolCalls`` (``grok-live.ts``); every
-    method runs on the session's receive thread."""
+    """Which function calls may run: every finished one. A call in a response the user interrupted
+    ends ``cancelled``/``incomplete`` and must not start work. An item that says it is ``completed``
+    runs at once (``response.output_item.done``); one with no final status of its own, or known only
+    from ``response.function_call_arguments.done``, waits for how its response ends. A missing status
+    is not a cut. Each call id runs at most once. The Python twin of the Desktop's
+    ``CompletedToolCalls`` (``realtime-socket-tool-calls.ts``); every method runs on the session's
+    receive thread."""
 
     _FINISHED_KEEP = 64
+    _CUT = frozenset({"cancelled", "failed", "incomplete"})
 
     def __init__(self, run: Callable[[dict], None]):
         self._run = run
@@ -355,13 +357,17 @@ class _CompletedToolCalls:
         else:
             self._pending[call_id] = (call, response_id)
 
-    def item_done(self, item: Any) -> None:
+    def item_done(self, item: Any, response_id: str) -> None:
         if not isinstance(item, dict) or item.get("type") != "function_call":
             return
         call_id = str(item.get("call_id") or "")
         if call_id and call_id not in self._settled:
-            stashed = self._pending.get(call_id, ({}, ""))[0]
-            self._settle({**stashed, **item}, str(item.get("status") or ""))
+            call = {**self._pending.get(call_id, ({}, ""))[0], **item}
+            status = str(item.get("status") or "")
+            if status == "completed" or status in self._CUT:
+                self._settle(call, status)
+            else:
+                self.arguments_done(call, response_id)
 
     def response_done(self, response_id: str, status: str, output: Any) -> None:
         if response_id:
@@ -382,7 +388,7 @@ class _CompletedToolCalls:
         call_id = str(call.get("call_id") or "")
         self._settled.add(call_id)
         self._pending.pop(call_id, None)
-        if status == "completed":
+        if status not in self._CUT:
             self._run(call)
 
 
@@ -1144,7 +1150,7 @@ class GrokVoiceSession:
         self._tool_calls.arguments_done(event, str(event.get("response_id") or ""))
 
     def _evt_output_item_done(self, event: dict[str, Any]) -> None:
-        self._tool_calls.item_done(event.get("item"))
+        self._tool_calls.item_done(event.get("item"), str(event.get("response_id") or ""))
 
     def _evt_error(self, event: dict[str, Any]) -> None:
         logger.warning("Grok Voice server error: %s", event.get("error") or event.get("message") or event)

@@ -21,7 +21,7 @@ import { voiceFinishedNote, voiceProgressNote, type VoiceTurnProgress } from '@/
 import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
 import { isVoiceStatusQuestion, isVoiceStopCommand, withoutStatusQuestions } from '@/lib/voice-stop-word'
 import type { BusyInputMode } from '@/store/busy-input-mode'
-import { notify, notifyError } from '@/store/notifications'
+import { dismissNotification, notify, notifyError } from '@/store/notifications'
 import type { VoicePrompts } from '@/store/voice-prompts'
 import type { VoiceSpokenLineSink } from '@/store/voice-spoken-lines'
 
@@ -46,6 +46,7 @@ import {
   answeredByVoice,
   delegationPrompt,
   delegationTurn,
+  isReaction,
   missingTranscriptTail,
   requestKey
 } from './live-voice-prompt'
@@ -69,6 +70,8 @@ const STOP_FOLLOW_UP_MS = 1_500
 // GPT-Live cancels its own automatic spoken acknowledgement on ANY thinking append, so the
 // first status note waits until that acknowledgement has had time to start.
 const PROGRESS_NOTE_HOLD_MS = 2_500
+/** The notice for words the voice never passed on, and the hand-off made for them. */
+const UNANSWERED_ID = 'voice-unanswered'
 
 type DelegationHeard = ReturnType<typeof delegationPrompt>
 
@@ -292,6 +295,8 @@ export function useVoiceLiveConversation({
         (entry !== null && (activeEntryRef.current === entry || queuedRef.current.includes(entry)))),
     []
   )
+  // The notice for words the voice never passed on is up.
+  const unansweredShownRef = useRef(false)
   const receiptCheckedAtRef = useRef(0)
   const activeCheckedAtRef = useRef(0)
   // The sentences of this delegation's reply already handed to the voice (lib/voice-live-reply.ts).
@@ -474,6 +479,14 @@ export function useVoiceLiveConversation({
     handOffs.clear()
     sessionRef.current?.dropQueuedSpeech?.()
   }, [handOffs, ledger])
+
+  /** The words behind the notice reached Hermes, or their call is over. */
+  const dismissUnanswered = useCallback(() => {
+    if (unansweredShownRef.current) {
+      unansweredShownRef.current = false
+      dismissNotification(UNANSWERED_ID)
+    }
+  }, [])
 
   const refreshStatus = useCallback(() => {
     if (!sessionRef.current) {
@@ -659,6 +672,7 @@ export function useVoiceLiveConversation({
     finishedNote.cancel()
     const session = sessionRef.current
     sessionRef.current = null
+    dismissUnanswered()
     queuedRef.current = []
     setDelegation(null)
     ledger.clear()
@@ -668,7 +682,7 @@ export function useVoiceLiveConversation({
     setMuted(false)
     levelStore.set(0)
     setStatus('idle')
-  }, [finishedNote, ledger, levelStore, micFeed, setDelegation, spokenLines])
+  }, [dismissUnanswered, finishedNote, ledger, levelStore, micFeed, setDelegation, spokenLines])
 
   const start = useCallback(async () => {
     if (sessionRef.current || startingRef.current) {
@@ -926,7 +940,53 @@ export function useVoiceLiveConversation({
       return askedRepeat
     }
 
+    /** The voice left the user's words without an answer or a hand-off (`onUnanswered`). Work it
+     *  promised goes to Hermes now, as GPT-Live's does; anything else is said and shown, with the
+     *  words one click from being sent. Never sent by itself: it may be talk not meant for Hermes. */
+    const wordsUnanswered = async (promised: boolean) => {
+      const heard = delegationPrompt(session.contextWindow(), delegatedThroughRef.current)
+      const words = heard.said
+
+      if (!words || isVoiceStopCommand(words) || isReaction(words) || asksStatus(words, 'ask')) {
+        return
+      }
+
+      const claim = askedCard.claim(utteranceIdRef.current, words)
+
+      if (claim && (await cardHandled(claim, heard.through, cancelEpochRef.current))) {
+        return
+      }
+
+      window.hermesDesktop?.logLine?.(
+        `[voice] ${sessionMode}: the user's words got no answer and no hand-off${promised ? ' (work was promised)' : ''}`
+      )
+
+      if (promised) {
+        // While a task runs, "I'll find that out too" is kept for after its result.
+        if (delegationRef.current === null) {
+          void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask' })
+        }
+
+        return
+      }
+
+      delegatedThroughRef.current = heard.through
+      unansweredShownRef.current = true
+      notify({
+        action: {
+          label: t.common.send,
+          onClick: () => void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', request: words })
+        },
+        id: UNANSWERED_ID,
+        kind: 'warning',
+        message: voiceCopy.liveNotHandedOffBody(words),
+        title: voiceCopy.liveNotHandedOff
+      })
+      session.speak(null, voiceCopy.liveNotHandedOffSpoken)
+    }
+
     const handlers: VoiceLiveHandlers = {
+      onUnanswered: whileCurrent(promised => void wordsUnanswered(promised)),
       onAuthFallback: whileCurrent(fallback => latest.current.onAuthFallback?.(fallback, modeRef.current)),
       // The voice model answers a bare "stop" itself (it just goes quiet) and
       // never delegates it, so the spoken stop phrase is judged on the user
@@ -1013,6 +1073,7 @@ export function useVoiceLiveConversation({
         }
 
         sessionRef.current = null
+        dismissUnanswered()
         spokenLines.flush()
         micFeed.reset()
         queuedRef.current = []
@@ -1064,6 +1125,9 @@ export function useVoiceLiveConversation({
 
           return
         }
+
+        // Words reach Hermes after all (said again, or sent from the notice).
+        dismissUnanswered()
 
         // Only for words that go to Hermes: a status question is the voice's to answer, however it is worded.
         if (askedForRepeat(delegationId, heard, options)) {
@@ -1370,8 +1434,10 @@ export function useVoiceLiveConversation({
     levelStore,
     micFeed,
     refreshStatus,
+    dismissUnanswered,
     setDelegation,
     spokenLines,
+    t,
     unheardFinishedAnswer,
     voiceCopy
   ])

@@ -5,6 +5,7 @@ import { openRealtimeMic, type RealtimeMic } from './realtime-socket-mic'
 import { RealtimePlayback } from './realtime-socket-playback'
 import { CompletedToolCalls, type FunctionCallItem, parseArgs, TOOL_ACTIONS } from './realtime-socket-tool-calls'
 import { ResponseTurns, type TurnKind } from './realtime-socket-turns'
+import { UnansweredWords } from './realtime-socket-unanswered'
 import {
   closeReason,
   REALTIME_SOCKET_VENDORS,
@@ -46,8 +47,9 @@ import { takeLiveGrant } from './voice-live-grant'
  * Collaborators, one job each: `realtime-socket-vendors.ts` (the per-vendor
  * wire rows), `realtime-socket-turns.ts` (who may speak next: one response at
  * a time, the user's answer first), `realtime-socket-playback.ts` (playback
- * and how much of each item was heard) and `realtime-socket-tool-calls.ts`
- * (only completed calls run).
+ * and how much of each item was heard), `realtime-socket-tool-calls.ts`
+ * (only finished calls run) and `realtime-socket-unanswered.ts` (words that got
+ * neither an answer nor a hand-off are reported).
  */
 
 interface RealtimeGrant extends Record<string, unknown> {
@@ -147,6 +149,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   private readonly playback: RealtimePlayback
   private readonly turns: ResponseTurns
   private readonly toolCalls = new CompletedToolCalls(call => this.onToolCall(call))
+  private readonly unanswered = new UnansweredWords(promised => this.handlers.onUnanswered?.(promised))
   /** When the user's current turn began (VAD), so their words order before the reply to them. */
   private userSpeechAt = 0
   /** The newest assistant items' transcript and received audio, to trim a cut-off one to what played. */
@@ -331,11 +334,11 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     'input_audio_buffer.speech_stopped': () => this.onUserSpeechStopped(),
     'response.audio.delta': event => this.onAudio(event),
     'response.audio_transcript.delta': event => this.onAssistantTranscript(event),
-    'response.created': event => this.turns.responseCreated(String(event.response?.id ?? '')),
+    'response.created': event => this.onResponseCreated(String(event.response?.id ?? '')),
     'response.done': event => this.onResponseDone(event),
     'response.function_call_arguments.done': event =>
       this.toolCalls.argumentsDone(event, String(event.response_id ?? '')),
-    'response.output_item.done': event => this.toolCalls.itemDone(event.item),
+    'response.output_item.done': event => this.toolCalls.itemDone(event.item, String(event.response_id ?? '')),
     'response.output_audio.delta': event => this.onAudio(event),
     'response.output_audio_transcript.delta': event => this.onAssistantTranscript(event),
     'session.updated': () => this.onConfigured()
@@ -381,6 +384,10 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
         ...(event.item_id ? { item: event.item_id } : {}),
         startMs: this.userSpeechAt || Date.now()
       })
+
+      if (event.transcript?.trim()) {
+        this.unanswered.userWords()
+      }
     }
   }
 
@@ -415,11 +422,25 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     this.handlers.onTranscript?.(fragment)
   }
 
+  private onResponseCreated(responseId: string): void {
+    this.turns.responseCreated(responseId)
+
+    // Hermes' text read aloud is no answer to what the user just said.
+    if (!this.turns.relayed(responseId)) {
+      this.unanswered.responseCreated(responseId)
+    }
+  }
+
   private onAssistantTranscript(event: RealtimeServerEvent): void {
     const { delta, item_id: item } = event
+    const relayed = this.turns.relayed(event.response_id)
 
     if (typeof delta === 'string') {
       this.turns.assistantTranscript(delta)
+
+      if (!relayed) {
+        this.unanswered.replyText(delta)
+      }
 
       if (item) {
         this.spokenItem(item).text += delta
@@ -428,7 +449,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
 
     this.pushTranscript('assistant', delta, {
       ...(item ? { item } : {}),
-      ...(this.turns.relayed(event.response_id) ? { relayed: true as const } : {})
+      ...(relayed ? { relayed: true as const } : {})
     })
   }
 
@@ -455,6 +476,11 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     const responseId = String(event.response?.id ?? '')
     // Tool calls first: a hand-off's follow-up turn then queues behind this response's release.
     this.toolCalls.responseDone(responseId, String(event.response?.status ?? ''), event.response?.output)
+
+    if (!this.turns.relayed(responseId)) {
+      this.unanswered.responseDone(responseId)
+    }
+
     this.turns.responseDone(responseId)
   }
 
@@ -471,6 +497,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     this.userWordsPending = true
     this.userSpeechAt = Date.now()
     this.turns.userSpeechStarted()
+    this.unanswered.userSpeechStarted()
 
     // The server cut its response: keep in the model's context, and in the captions, only what the
     // user heard.
@@ -511,6 +538,11 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     const request = typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
     const delegationId = tool.action === 'ask' ? callId : (this.activeDelegationId ?? callId)
     this.toolOutput(callId, { status: tool.status })
+
+    // A call that names no request while the user's words are still being written carries nothing to do.
+    if (request || !tool.argument || !this.userWordsPending) {
+      this.unanswered.settled()
+    }
 
     if (tool.action === 'ask') {
       this.activeDelegationId = callId
@@ -626,6 +658,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
 
   private teardown(): void {
     this.turns.dispose()
+    this.unanswered.dispose()
     window.clearInterval(this.keepAliveTimer)
     window.clearTimeout(this.talkOverTimer)
     this.playback.close()

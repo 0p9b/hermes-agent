@@ -46,6 +46,9 @@ const REACTIONS = new Set(
   ).split(' ')
 )
 
+/** Only a greeting, thanks or a filler ("Okay, cool."): a voice that says nothing back missed nothing. */
+export const isReaction = (text: string) => words(text).every(word => REACTIONS.has(word))
+
 /** Sentences, each kept with its end mark. */
 const SENTENCE_RE = /[^.!?;:]+[.!?;:]*/g
 /** Parts of an unpunctuated sentence joined by "and" / "also" / "then" ("What's two plus two, and

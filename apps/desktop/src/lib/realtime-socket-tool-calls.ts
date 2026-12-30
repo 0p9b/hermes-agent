@@ -32,11 +32,16 @@ export function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
+/** How a call the user cut off ends. Any other ending, or none given, is a finished call. */
+const CUT = new Set(['cancelled', 'failed', 'incomplete'])
+
 /**
- * Which function calls may run: only those whose item finished `completed`. A call in a response the
- * user interrupted ends `cancelled`/`incomplete` and must not start work. The completed item arrives as
- * `response.output_item.done`; the response's own terminal status settles calls known only from
- * `response.function_call_arguments.done`. Each call id runs at most once.
+ * Which function calls may run: every finished one. A call in a response the user interrupted ends
+ * `cancelled`/`incomplete` and must not start work. An item that says it is `completed` runs at once
+ * (`response.output_item.done`); one with no final status of its own, or known only from
+ * `response.function_call_arguments.done`, waits for how its response ends. A missing status is not a
+ * cut: dropping such a call lost the user's request without a word (#171789). Each call id runs at
+ * most once.
  */
 export class CompletedToolCalls {
   private readonly pending = new Map<string, { call: FunctionCallItem; responseId: string }>()
@@ -57,17 +62,23 @@ export class CompletedToolCalls {
 
     const status = responseId ? this.finished.get(responseId) : undefined
 
-    if (status) {
+    if (status !== undefined) {
       this.settle(call, status)
     } else {
       this.pending.set(callId, { call, responseId })
     }
   }
 
-  itemDone(item: FunctionCallItem | undefined): void {
+  itemDone(item: FunctionCallItem | undefined, responseId: string): void {
     if (item?.type === 'function_call' && item.call_id && !this.settled.has(item.call_id)) {
-      const stashed = this.pending.get(item.call_id)?.call
-      this.settle({ ...stashed, ...item }, item.status ?? '')
+      const call = { ...this.pending.get(item.call_id)?.call, ...item }
+      const status = item.status ?? ''
+
+      if (status === 'completed' || CUT.has(status)) {
+        this.settle(call, status)
+      } else {
+        this.argumentsDone(call, responseId)
+      }
     }
   }
 
@@ -99,7 +110,7 @@ export class CompletedToolCalls {
     this.settled.add(callId)
     this.pending.delete(callId)
 
-    if (status === 'completed') {
+    if (!CUT.has(status)) {
       this.run(call)
     }
   }
