@@ -239,9 +239,31 @@ def plan_oneshot_retry(job: dict[str, Any], *, cause: Any = MODEL_UNREACHABLE_CA
     return True
 
 
+def resumed_oneshot_rung(job: dict[str, Any]) -> dict[str, Any]:
+    """The updates that resume a one-shot paused while a re-run was parked, empty when none is.
+
+    Its ``schedule.run_at`` is already spent, so resume must keep the parked instant. One that
+    passed during the pause becomes due now: the one-shot grace would retire it as missed."""
+    state = job.get(STATE_KEY) or {}
+    if not _is_oneshot(job) or not state.get("at") or state["at"] != job.get("next_run_at"):
+        return {}
+    from cron.jobs import _already_due  # late: jobs imports this module's helpers
+
+    at = _hermes_now().isoformat() if _already_due(state["at"]) else state["at"]
+    return {"next_run_at": at, STATE_KEY: {**state, "at": at}}
+
+
 def clear_state(job: dict[str, Any]) -> None:
-    """A run got past the transient gate (any outcome): the ladder resets."""
+    """A run got past the transient gate (any outcome), or an edit replaced the occurrence the
+    ladder belonged to: the ladder resets."""
     job.pop(STATE_KEY, None)
+
+
+def clear_if_moved(job: dict[str, Any]) -> None:
+    """Reset the ladder when an edit moved ``next_run_at`` off the parked re-run. A queued run-now
+    only borrows the field: its claim puts the parked instant back."""
+    if (job.get(STATE_KEY) or {}).get("at") != job.get("next_run_at") and not extra_fire.queued(job):
+        clear_state(job)
 
 
 def is_retry_fire(job: dict[str, Any], next_run: str) -> bool:

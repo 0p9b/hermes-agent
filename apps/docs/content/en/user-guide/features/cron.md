@@ -683,6 +683,10 @@ reminder due while the laptop was offline was spent on a run that never reached
 the model. The failed run did nothing, so its dispatch is handed back and each
 re-run claims it again; a one-shot still runs to completion at most once. When
 the ladder is exhausted the job is retired with a normal failure alert.
+Pausing a reminder while a re-run is waiting and resuming it keeps the re-run (if
+its time passed during the pause, it runs right after you resume). Giving the
+reminder a new time starts a fresh ladder. A re-run that comes due while Hermes
+is not running follows the usual two-minute one-shot grace.
 
 ```yaml
 cron:
