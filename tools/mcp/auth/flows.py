@@ -1312,10 +1312,11 @@ async def login_device(name, server_url, oauth_config, headers=None):
         client_metadata=_build_client_metadata(cfg),
         token_user_agent=cfg.get("user_agent"),
     )
+    provider.set_forward_headers(headers or {})  # the token poll, whose request is built by hand
     httpx = sdk_httpx()
 
-    async def _stamp(request):  # a request hook: it also covers the hand-built token poll sent with client.send()
-        stamp_configured_headers(request, headers or {}, server_url)
+    async def _stamp(request):
+        stamp_configured_headers(request, headers, server_url, client.headers)
 
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False, event_hooks={"request": [_stamp]}) as client:

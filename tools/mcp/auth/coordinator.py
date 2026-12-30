@@ -151,18 +151,20 @@ def stamp_default_user_agent(request):
 
 
 # The SDK owns these on an OAuth request, or they belong to the MCP session; a configured value never replaces them.
-_UNFORWARDED_HEADERS = frozenset({"authorization", "content-type", "content-length", "host",
+_UNFORWARDED_HEADERS = frozenset({"accept", "authorization", "content-type", "content-length", "host",
                                   "mcp-session-id", "mcp-protocol-version"})
 
 
-def stamp_configured_headers(request, headers, server_url: str):
+def stamp_configured_headers(request, headers, server_url: str, defaults=None):
     """Add a server's configured ``headers`` to an OAuth request bound for the MCP server's own origin.
 
     An auth proxy in front of the MCP host (Cloudflare Access service tokens, an API-gateway key) turns
     away every request without its headers, and the SDK-built discovery, registration and token requests
     never carry the client's default headers (see ``stamp_default_user_agent``), so login died on the
     proxy's 302 (#155708). Same origin only: the headers already go there on every MCP request, while an
-    authorization server elsewhere must never receive them. A header the request already has wins."""
+    authorization server elsewhere must never receive them; the SDK follows a redirect of an OAuth request
+    only within its origin, so none carries them off it either. A header the request already has wins,
+    unless it is just the HTTP client's own default (*defaults*)."""
     if not headers:
         return request
     url = request.url
@@ -170,7 +172,9 @@ def stamp_configured_headers(request, headers, server_url: str):
     if (url.scheme, url.host, url.port) != (origin.scheme, origin.host, origin.port):
         return request
     for name, value in headers.items():
-        if name.lower() not in _UNFORWARDED_HEADERS and name not in request.headers:
+        if name.lower() in _UNFORWARDED_HEADERS:
+            continue
+        if name not in request.headers or (defaults is not None and request.headers[name] == defaults.get(name)):
             request.headers[name] = value
     return request
 
@@ -1021,7 +1025,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         if ua:
             request.headers["User-Agent"] = ua
         request.headers.setdefault("Accept", "application/json")
-        return stamp_default_user_agent(request)
+        return self._hermes_stamp_outgoing(request)
 
     def _coerce_client_secret_post(self) -> None:
         """Same rule as ``HermesTokenStorage._coerce_secret_auth_method``, applied to the
