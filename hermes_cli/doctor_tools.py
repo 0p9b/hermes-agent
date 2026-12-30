@@ -241,7 +241,7 @@ def _check_ssh_backend(issues: list[str]) -> None:
               f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host]
     connect_opts, connect_secs = ssh_connect_timeout(target, default=5)
     cmd = ["ssh", *connect_opts, "-o", "BatchMode=yes", *target, "echo ok"]
-    _require(_run_ok(cmd, timeout=connect_secs + 10, text=True, encoding='utf-8', errors='replace'),
+    _require(_run_ok(cmd, timeout=max(15, connect_secs + 10), text=True, encoding='utf-8', errors='replace'),
              f"SSH connection to {ssh_host}", (f"SSH connection to {ssh_host}", ""), f"Check SSH configuration for {ssh_host}", issues)
 
 

@@ -243,7 +243,7 @@ def _setup_backend_ssh(config: dict) -> None:
                   f"{user}@{host}" if user else host]
         connect_opts, connect_secs = ssh_connect_timeout(target, default=5)
         ssh_cmd = ["ssh", "-o", "BatchMode=yes", *connect_opts, *target, "echo ok"]
-        result = subprocess.run(ssh_cmd, timeout=connect_secs + 5, **_RUN_KW, check=False)
+        result = subprocess.run(ssh_cmd, timeout=max(10, connect_secs + 5), **_RUN_KW, check=False)
         if result.returncode == 0:
             _setup.print_success("  SSH connection successful!")
         else:
