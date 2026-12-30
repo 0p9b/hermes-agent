@@ -235,6 +235,34 @@ function whenCallCannotSpeak(call: { current: Conversation | null }): void {
     .catch(() => undefined)
 }
 
+/** The card read aloud (its key). `again`: an answer to it picked nothing, so it is read once more. */
+interface AskedCard {
+  again: boolean
+  key: null | string
+}
+
+/** What to say for the pending card when it was not read yet or must be read again; now `asked`. */
+function cardToRead(prompts: undefined | VoicePrompts, asked: { current: AskedCard }): null | string {
+  const prompt = prompts?.pending() ?? null
+  const again = prompt?.key === asked.current.key
+
+  if (!prompts || !prompt || (again && !asked.current.again)) {
+    return null
+  }
+
+  asked.current = { again: false, key: prompt.key }
+
+  return prompts.speech(prompt, again)
+}
+
+/** A stop phrase, unless it is the answer to the card asked aloud ("Cancel" of Cancel / Send). */
+function stopsChat(transcript: string, prompts: undefined | VoicePrompts, asked: null | string): boolean {
+  const prompt = prompts?.pending()
+  const choices = prompt && prompt.key === asked ? prompt.choices : []
+
+  return isVoiceStopCommand(transcript) && spokenChoice(transcript, choices) === null
+}
+
 export function useVoiceConversation({
   activeToolLabel,
   asideRows,
@@ -322,32 +350,22 @@ export function useVoiceConversation({
   onAsideRef.current = onAside
   const voicePromptsRef = useRef(voicePrompts)
   voicePromptsRef.current = voicePrompts
-  // The card asked aloud (its key): the next utterance answers it.
-  const askedPromptRef = useRef<null | string>(null)
-  // The card whose spoken answer picked nothing: it is read once more, and still takes answers.
-  const unclearPromptRef = useRef<null | string>(null)
+  // The card asked aloud: the next utterance answers it.
+  const askedPromptRef = useRef<AskedCard>({ again: false, key: null })
 
   /** The utterance answers the card asked aloud: true when it did (nothing else may use it). */
   const answerAskedPrompt = useCallback(async (transcript: string): Promise<boolean> => {
     const prompts = voicePromptsRef.current
     const prompt = prompts?.pending() ?? null
 
-    if (!prompts || !prompt || prompt.key !== askedPromptRef.current) {
+    if (!prompts || !prompt || prompt.key !== askedPromptRef.current.key) {
       return false
     }
 
     const answered = await prompts.answer(prompt, transcript).catch(() => false)
-    unclearPromptRef.current = answered === 'again' ? prompt.key : null
+    askedPromptRef.current = { again: answered === 'again', key: prompt.key }
 
     return answered !== false
-  }, [])
-
-  /** A stop phrase, unless it is the answer to the card asked aloud ("Cancel" of Cancel / Send). */
-  const stopsChat = useCallback((transcript: string): boolean => {
-    const prompt = voicePromptsRef.current?.pending()
-    const choices = prompt && prompt.key === askedPromptRef.current ? prompt.choices : []
-
-    return isVoiceStopCommand(transcript) && spokenChoice(transcript, choices) === null
   }, [])
   // The barge capture tripped while the turn was still running: its words go to that turn.
   const bargedMidTurnRef = useRef(false)
@@ -496,7 +514,7 @@ export function useVoiceConversation({
    */
   const consumeStopPhrase = useCallback(
     (transcript: string): boolean => {
-      if (!stopsChat(transcript)) {
+      if (!stopsChat(transcript, voicePromptsRef.current, askedPromptRef.current.key)) {
         stopPendingRef.current = false
 
         return false
@@ -517,7 +535,7 @@ export function useVoiceConversation({
 
       return true
     },
-    [consumePendingResponse, stopsChat]
+    [consumePendingResponse]
   )
 
   /** The take's transcript: the live-STT final when it streamed, else the
@@ -979,7 +997,7 @@ export function useVoiceConversation({
         }
 
         // A stop command said mid-task stops the task even when it also ends the chat.
-        if (stopsChat(transcript)) {
+        if (stopsChat(transcript, voicePromptsRef.current, askedPromptRef.current.key)) {
           interruptTurn()
         }
 
@@ -1645,27 +1663,18 @@ export function useVoiceConversation({
   }, [$ackPhase, enabled, muted, status])
 
   // A card the turn is blocked on is asked out loud once, between other speech.
-  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- records which card was asked (a key), not an atom mirror
   useEffect(() => {
     if (!enabled || muted) {
       return undefined
     }
 
     const timer = window.setInterval(() => {
-      const prompts = voicePromptsRef.current
-      const prompt = prompts?.pending() ?? null
+      const speech = $voicePlayback.get().status === 'speaking' ? null : cardToRead(voicePromptsRef.current, askedPromptRef)
 
-      const again = prompt !== null && prompt.key === unclearPromptRef.current
-      const due = again || prompt?.key !== askedPromptRef.current
-
-      if (!prompts || !prompt || !due || $voicePlayback.get().status === 'speaking') {
-        return
+      if (speech !== null) {
+        ackGate.stopWatching()
+        void playSpeechText(speech, { ...ownerRef.current, source: 'voice-conversation' })
       }
-
-      askedPromptRef.current = prompt.key
-      unclearPromptRef.current = null
-      ackGate.stopWatching()
-      void playSpeechText(prompts.speech(prompt, again), { ...ownerRef.current, source: 'voice-conversation' })
     }, VOICE_PROMPT_POLL_MS)
 
     return () => window.clearInterval(timer)

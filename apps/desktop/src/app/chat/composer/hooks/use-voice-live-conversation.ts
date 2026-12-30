@@ -21,7 +21,7 @@ import { voiceFinishedNote, voiceProgressNote, type VoiceTurnProgress } from '@/
 import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
 import { isVoiceStatusQuestion, isVoiceStopCommand, withoutStatusQuestions } from '@/lib/voice-stop-word'
 import type { BusyInputMode } from '@/store/busy-input-mode'
-import { dismissNotification, notify, notifyError } from '@/store/notifications'
+import { notify, notifyError } from '@/store/notifications'
 import type { VoicePrompts } from '@/store/voice-prompts'
 import type { VoiceSpokenLineSink } from '@/store/voice-spoken-lines'
 
@@ -50,6 +50,7 @@ import {
   missingTranscriptTail,
   requestKey
 } from './live-voice-prompt'
+import { dismissUnanswered, showUnanswered, UNANSWERED_ID } from './live-voice-unanswered'
 import { micError } from './use-mic-recorder'
 import type { ConversationStatus } from './use-voice-conversation'
 
@@ -70,8 +71,6 @@ const STOP_FOLLOW_UP_MS = 1_500
 // GPT-Live cancels its own automatic spoken acknowledgement on ANY thinking append, so the
 // first status note waits until that acknowledgement has had time to start.
 const PROGRESS_NOTE_HOLD_MS = 2_500
-/** The notice for words the voice never passed on, and the hand-off made for them. */
-const UNANSWERED_ID = 'voice-unanswered'
 
 type DelegationHeard = ReturnType<typeof delegationPrompt>
 
@@ -295,8 +294,6 @@ export function useVoiceLiveConversation({
         (entry !== null && (activeEntryRef.current === entry || queuedRef.current.includes(entry)))),
     []
   )
-  // The notice for words the voice never passed on is up.
-  const unansweredShownRef = useRef(false)
   const receiptCheckedAtRef = useRef(0)
   const activeCheckedAtRef = useRef(0)
   // The sentences of this delegation's reply already handed to the voice (lib/voice-live-reply.ts).
@@ -479,14 +476,6 @@ export function useVoiceLiveConversation({
     handOffs.clear()
     sessionRef.current?.dropQueuedSpeech?.()
   }, [handOffs, ledger])
-
-  /** The words behind the notice reached Hermes, or their call is over. */
-  const dismissUnanswered = useCallback(() => {
-    if (unansweredShownRef.current) {
-      unansweredShownRef.current = false
-      dismissNotification(UNANSWERED_ID)
-    }
-  }, [])
 
   const refreshStatus = useCallback(() => {
     if (!sessionRef.current) {
@@ -682,7 +671,7 @@ export function useVoiceLiveConversation({
     setMuted(false)
     levelStore.set(0)
     setStatus('idle')
-  }, [dismissUnanswered, finishedNote, ledger, levelStore, micFeed, setDelegation, spokenLines])
+  }, [finishedNote, ledger, levelStore, micFeed, setDelegation, spokenLines])
 
   const start = useCallback(async () => {
     if (sessionRef.current || startingRef.current) {
@@ -971,17 +960,10 @@ export function useVoiceLiveConversation({
       }
 
       delegatedThroughRef.current = heard.through
-      unansweredShownRef.current = true
-      notify({
-        action: {
-          label: t.common.send,
-          onClick: () => void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', request: words })
-        },
-        id: UNANSWERED_ID,
-        kind: 'warning',
-        message: voiceCopy.liveNotHandedOffBody(words),
-        title: voiceCopy.liveNotHandedOff
-      })
+      showUnanswered(
+        words,
+        () => void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', request: words })
+      )
       session.speak(null, voiceCopy.liveNotHandedOffSpoken)
     }
 
@@ -1442,10 +1424,8 @@ export function useVoiceLiveConversation({
     levelStore,
     micFeed,
     refreshStatus,
-    dismissUnanswered,
     setDelegation,
     spokenLines,
-    t,
     unheardFinishedAnswer,
     voiceCopy
   ])
