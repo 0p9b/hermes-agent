@@ -194,4 +194,11 @@ it('an unclear answer to a card is no new task: the card is read again and takes
   expect(answer.mock.calls.map(([, words]) => words.trim())).toEqual(["Don't send it.", 'Cancel.'])
   expect(onSubmit).toHaveBeenCalledOnce()
   expect(onInterrupt).not.toHaveBeenCalled()
+
+  // "Cancel" was the card's option, not the phrase that ends the chat; said again, it is.
+  await wait(6_000)
+  expect(hook.result.current.status).not.toBe('idle')
+  say('Cancel.')
+  await wait(6_000)
+  expect(hook.result.current.status).toBe('idle')
 })

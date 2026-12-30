@@ -278,4 +278,21 @@ describe('chained Voice Chat: speech while a turn runs', () => {
     expect(onInterrupt).not.toHaveBeenCalled()
     expect(onSubmit).toHaveBeenCalledOnce()
   })
+
+  it('"Cancel" answers a card that offers it instead of ending the chat', async () => {
+    const prompt = {
+      choices: ['Cancel', 'Send'],
+      key: 'clarify:r1:q0',
+      kind: 'clarify' as const,
+      question: 'Send the invoice to Dana?',
+      sessionId: 's1'
+    }
+
+    const answer = vi.fn(async () => true)
+    const { hook, onInterrupt } = await runningTurn('Cancel.', { answer, pending: () => prompt, speech: p => p.question })
+
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith(prompt, 'Cancel.'))
+    expect(onInterrupt).not.toHaveBeenCalled()
+    expect(hook.result.current.status).toBe('thinking')
+  })
 })

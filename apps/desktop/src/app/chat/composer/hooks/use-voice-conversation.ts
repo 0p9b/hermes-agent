@@ -25,6 +25,7 @@ import { isVoiceStopCommand, isVoiceTaskCancel } from '@/lib/voice-stop-word'
 import { createVoiceTurnClock, type VoiceTurnClock } from '@/lib/voice-timing'
 import { isTtsEcho, MIN_FRAGMENT_LENGTH_FOR_ECHO } from '@/lib/voice-tts-echo'
 import { notify, notifyError } from '@/store/notifications'
+import { spokenChoice } from '@/store/spoken-choice'
 import { $voicePlayback } from '@/store/voice-playback'
 import { $bargeInEnabled, $bargeInThresholdMultiplier, $voiceSilenceMs } from '@/store/voice-prefs'
 import type { VoicePrompts } from '@/store/voice-prompts'
@@ -340,6 +341,14 @@ export function useVoiceConversation({
 
     return answered !== false
   }, [])
+
+  /** A stop phrase, unless it is the answer to the card asked aloud ("Cancel" of Cancel / Send). */
+  const stopsChat = useCallback((transcript: string): boolean => {
+    const prompt = voicePromptsRef.current?.pending()
+    const choices = prompt && prompt.key === askedPromptRef.current ? prompt.choices : []
+
+    return isVoiceStopCommand(transcript) && spokenChoice(transcript, choices) === null
+  }, [])
   // The barge capture tripped while the turn was still running: its words go to that turn.
   const bargedMidTurnRef = useRef(false)
   const owedRef = useRef(owedNothing())
@@ -487,7 +496,7 @@ export function useVoiceConversation({
    */
   const consumeStopPhrase = useCallback(
     (transcript: string): boolean => {
-      if (!isVoiceStopCommand(transcript)) {
+      if (!stopsChat(transcript)) {
         stopPendingRef.current = false
 
         return false
@@ -508,7 +517,7 @@ export function useVoiceConversation({
 
       return true
     },
-    [consumePendingResponse]
+    [consumePendingResponse, stopsChat]
   )
 
   /** The take's transcript: the live-STT final when it streamed, else the
@@ -970,7 +979,7 @@ export function useVoiceConversation({
         }
 
         // A stop command said mid-task stops the task even when it also ends the chat.
-        if (isVoiceStopCommand(transcript)) {
+        if (stopsChat(transcript)) {
           interruptTurn()
         }
 

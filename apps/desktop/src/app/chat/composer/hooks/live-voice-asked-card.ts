@@ -16,6 +16,8 @@ export class LiveAskedCard {
   private answered: null | string = null
   /** The card whose answer picked nothing: read once more. It still takes answers meanwhile. */
   private unclear: null | string = null
+  /** The last utterance that answered a question card. */
+  private chosenIn: null | number = null
   /** What each recent utterance went to: whether it answered the asked card (null: no card was
    *  pending when it was first claimed). */
   private readonly owners = new Map<number, null | Promise<boolean>>()
@@ -37,11 +39,16 @@ export class LiveAskedCard {
     return this.prompts()?.speech(prompt, again) ?? prompt.question
   }
 
+  /** Utterance `id` answered a question card (known once its claim settled). */
+  chosenBy(id: number): boolean {
+    return this.chosenIn === id
+  }
+
   /** Claim utterance `id`: whether its words answered the card asked aloud (null: no card was
    *  pending when it was first claimed). Decided once per utterance. */
   claim(id: number, text: string): null | Promise<boolean> {
     if (!this.owners.has(id)) {
-      this.owners.set(id, this.answer(text))
+      this.owners.set(id, this.answer(id, text))
 
       for (const old of this.owners.keys()) {
         if (this.owners.size <= UTTERANCES_KEPT) {
@@ -57,7 +64,7 @@ export class LiveAskedCard {
 
   /** The user's words answering the card asked aloud: null when no asked card is pending, else
    *  whether they were for it (then nothing else may use them), clear or not. */
-  private answer(text: string): null | Promise<boolean> {
+  private answer(id: number, text: string): null | Promise<boolean> {
     const prompts = this.prompts()
     const prompt: null | VoicePrompt = prompts?.pending() ?? null
 
@@ -79,6 +86,8 @@ export class LiveAskedCard {
 
         if (answered === 'again') {
           this.unclear = prompt.key
+        } else if (answered && prompt.kind === 'clarify') {
+          this.chosenIn = id
         }
 
         return answered !== false

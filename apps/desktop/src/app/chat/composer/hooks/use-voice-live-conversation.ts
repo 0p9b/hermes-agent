@@ -1036,15 +1036,15 @@ export function useVoiceLiveConversation({
             return
           }
 
-          const claim = askedCard.claim(utteranceIdRef.current, utterance)
+          const id = utteranceIdRef.current
+          const claim = askedCard.claim(id, utterance)
 
-          // Words the card took are used up: they never open the next answer ("don't send it" / "Cancel").
-          if (claim) {
-            const heard = delegationPrompt(session.contextWindow(), delegatedThroughRef.current)
-            void cardHandled(claim, heard.through, cancelEpochRef.current)
-          }
+          const endOnStop = () => {
+            // "Cancel" of a card's Cancel / Send is that option, not the end of the chat.
+            if (!isVoiceStopCommand(utterance) || askedCard.chosenBy(id) || !stillOwns(session)) {
+              return
+            }
 
-          if (isVoiceStopCommand(utterance)) {
             stopTimerRef.current = window.setTimeout(() => {
               stopTimerRef.current = null
 
@@ -1053,6 +1053,14 @@ export function useVoiceLiveConversation({
                 latest.current.onStopWord?.()
               }
             }, STOP_FOLLOW_UP_MS)
+          }
+
+          if (claim) {
+            // Words the card took are used up: they never open the next answer ("don't send it" / "Cancel").
+            const heard = delegationPrompt(session.contextWindow(), delegatedThroughRef.current)
+            void cardHandled(claim, heard.through, cancelEpochRef.current).then(endOnStop)
+          } else {
+            endOnStop()
           }
         }, UTTERANCE_SETTLE_MS)
       }),
