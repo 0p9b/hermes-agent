@@ -32,6 +32,13 @@ export function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
+/** The request a call names in its `argument`, if any. */
+export function toolRequest(call: FunctionCallItem, argument: null | string): string | undefined {
+  const raw = argument ? parseArgs(call.arguments)[argument] : undefined
+
+  return (typeof raw === 'string' && raw.trim()) || undefined
+}
+
 /** How a call the user cut off ends. Any other ending, or none given, is a finished call. */
 const CUT = new Set(['cancelled', 'failed', 'incomplete'])
 
@@ -47,9 +54,9 @@ export class CompletedToolCalls {
   private readonly pending = new Map<string, { call: FunctionCallItem; responseId: string }>()
   private readonly settled = new Set<string>()
   private readonly finished = new Map<string, string>()
-  private readonly run: (call: FunctionCallItem) => void
+  private readonly run: (call: FunctionCallItem, responseId: string) => void
 
-  constructor(run: (call: FunctionCallItem) => void) {
+  constructor(run: (call: FunctionCallItem, responseId: string) => void) {
     this.run = run
   }
 
@@ -63,7 +70,7 @@ export class CompletedToolCalls {
     const status = responseId ? this.finished.get(responseId) : undefined
 
     if (status !== undefined) {
-      this.settle(call, status)
+      this.settle(call, status, responseId)
     } else {
       this.pending.set(callId, { call, responseId })
     }
@@ -75,7 +82,7 @@ export class CompletedToolCalls {
       const status = item.status ?? ''
 
       if (status === 'completed' || CUT.has(status)) {
-        this.settle(call, status)
+        this.settle(call, status, responseId)
       } else {
         this.argumentsDone(call, responseId)
       }
@@ -93,25 +100,25 @@ export class CompletedToolCalls {
 
     for (const item of output) {
       if (item.type === 'function_call' && item.call_id && !this.settled.has(item.call_id)) {
-        this.settle({ ...this.pending.get(item.call_id)?.call, ...item }, item.status ?? status)
+        this.settle({ ...this.pending.get(item.call_id)?.call, ...item }, item.status ?? status, responseId)
       }
     }
 
     for (const [callId, entry] of [...this.pending]) {
       if (!entry.responseId || entry.responseId === responseId) {
-        this.settle(entry.call, status)
+        this.settle(entry.call, status, entry.responseId || responseId)
         this.pending.delete(callId)
       }
     }
   }
 
-  private settle(call: FunctionCallItem, status: string): void {
+  private settle(call: FunctionCallItem, status: string, responseId: string): void {
     const callId = String(call.call_id ?? '')
     this.settled.add(callId)
     this.pending.delete(callId)
 
     if (!CUT.has(status)) {
-      this.run(call)
+      this.run(call, responseId)
     }
   }
 }

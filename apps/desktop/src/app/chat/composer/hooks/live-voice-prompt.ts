@@ -46,8 +46,18 @@ const REACTIONS = new Set(
   ).split(' ')
 )
 
+/** More of them, in other languages too. Only for `isReaction`: what the voice may answer by itself
+ *  (`onlyAsks`) is judged on REACTIONS alone. */
+const GREETINGS = new Set(
+  (
+    'there everyone again much very hallo guten morgen tag abend danke schön vielen dank tschüss bonjour bonsoir salut ' +
+    'merci beaucoup hola buenos días gracias muchas adiós ciao buongiorno grazie mille arrivederci привет спасибо ' +
+    'مرحبا شكرا こんにちは ありがとう ありがとうございます 你好 谢谢 謝謝'
+  ).split(' ')
+)
+
 /** Only a greeting, thanks or a filler ("Okay, cool."): a voice that says nothing back missed nothing. */
-export const isReaction = (text: string) => words(text).every(word => REACTIONS.has(word))
+export const isReaction = (text: string) => words(text).every(word => REACTIONS.has(word) || GREETINGS.has(word))
 
 /** Sentences, each kept with its end mark. */
 const SENTENCE_RE = /[^.!?;:]+[.!?;:]*/g

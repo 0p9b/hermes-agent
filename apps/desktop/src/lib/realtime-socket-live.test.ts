@@ -330,7 +330,7 @@ describe('RealtimeSocketLiveSession (Grok Voice)', () => {
     expect(h.onDelegation).toHaveBeenCalledWith(
       'call_1',
       [expect.objectContaining({ speaker: 'user', text: expect.stringContaining('calendar tomorrow') })],
-      { action: 'ask', request: 'List the events on my calendar for tomorrow' }
+      { action: 'ask', request: 'List the events on my calendar for tomorrow', turn: 1 }
     )
     expect(socket.sent).toContainEqual({
       item: { call_id: 'call_1', output: JSON.stringify({ status: 'working' }), type: 'function_call_output' },

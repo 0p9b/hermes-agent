@@ -50,7 +50,7 @@ import {
   missingTranscriptTail,
   requestKey
 } from './live-voice-prompt'
-import { dismissUnanswered, showUnanswered, UNANSWERED_ID } from './live-voice-unanswered'
+import { dismissUnanswered, HandedOverTurns, UNANSWERED_ID } from './live-voice-unanswered'
 import { micError } from './use-mic-recorder'
 import type { ConversationStatus } from './use-voice-conversation'
 
@@ -700,6 +700,7 @@ export function useVoiceLiveConversation({
     taskInCallRef.current = false
     // A new call: no reply state of an earlier one is retried or counted as heard.
     handOffs.clear()
+    const handedOver = new HandedOverTurns() // this call's (live-voice-unanswered.ts)
 
     /** Redirect the running turn. The redirect restarts it (a longer quiet spell before it counts as
      *  over). Its correction row goes into the chat as it is sent (flagged spoken), and only what
@@ -839,6 +840,7 @@ export function useVoiceLiveConversation({
 
       if (answered) {
         delegatedThroughRef.current = through
+        handedOver.take({ through })
       }
 
       return answered
@@ -875,6 +877,29 @@ export function useVoiceLiveConversation({
       return !heard.said && taken
         ? { heard: delegationPrompt(context, taken.from), owned: taken.from }
         : { heard, owned }
+    }
+
+    /** What a hand-off is about: the notice's own words when it is for those, else the user words it
+     *  takes. Null when Hermes has that spoken turn already: one request reaches it at most once. */
+    const wordsToHandOver = (
+      delegationId: string,
+      context: LiveTranscriptFragment[],
+      options: undefined | VoiceLiveDelegationOptions
+    ) => {
+      const shown = handedOver.shownFor(delegationId, options)
+
+      if (shown) {
+        return { heard: shown.heard, owned: null, settled: true, shown: true, utterance: shown.utterance }
+      }
+
+      return handedOver.isRepeat(options)
+        ? null
+        : {
+            ...heardForDelegation(context),
+            settled: session.userWordsSettled?.() === true,
+            shown: false,
+            utterance: options?.utterance ?? utteranceIdRef.current
+          }
     }
 
     /** A callback from this call, dropped once the call is no longer the current one (hung up, or
@@ -946,6 +971,13 @@ export function useVoiceLiveConversation({
         return
       }
 
+      const turn = heard.through?.turn
+
+      // The voice handed them over while the card was being checked.
+      if (handedOver.isRepeat({ turn })) {
+        return
+      }
+
       window.hermesDesktop?.logLine?.(
         `[voice] ${sessionMode}: the user's words got no answer and no hand-off${promised ? ' (work was promised)' : ''}`
       )
@@ -953,16 +985,16 @@ export function useVoiceLiveConversation({
       if (promised) {
         // While a task runs, "I'll find that out too" is kept for after its result.
         if (delegationRef.current === null) {
-          void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask' })
+          void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', turn })
         }
 
         return
       }
 
       delegatedThroughRef.current = heard.through
-      showUnanswered(
-        words,
-        () => void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', request: words })
+      handedOver.show(
+        { heard, utterance: utteranceIdRef.current },
+        () => void handlers.onDelegation(UNANSWERED_ID, session.contextWindow(), { action: 'ask', request: words, turn })
       )
       session.speak(null, voiceCopy.liveNotHandedOffSpoken)
     }
@@ -1089,17 +1121,18 @@ export function useVoiceLiveConversation({
           return
         }
 
-        const utterance = options?.utterance ?? utteranceIdRef.current
-        const { heard, owned } = heardForDelegation(context)
+        const words = wordsToHandOver(delegationId, context, options)
+
+        if (!words) {
+          return
+        }
+
+        const { heard, owned, settled, shown, utterance } = words
         // Snapshot before any await: a spoken cancel or a hang-up meanwhile takes this one too.
         const epoch = cancelEpochRef.current
 
         // The chat shows what the user said, never the voice's rewrite of it (that reaches the model).
-        const { prompt: said, restatement } = delegationTurn(
-          heard,
-          options?.request,
-          session.userWordsSettled?.() === true
-        )
+        const { prompt: said, restatement } = delegationTurn(heard, options?.request, settled)
         const heardPrompt = withoutTaskStatus(said, options?.action)
 
         const ignored =
@@ -1116,8 +1149,8 @@ export function useVoiceLiveConversation({
           return
         }
 
-        // Words reach Hermes after all (said again, or sent from the notice).
-        dismissUnanswered()
+        // Words reach Hermes: any other hand-off of this turn is late.
+        handedOver.take(heard, options)
 
         // Only for words that go to Hermes: a status question is the voice's to answer, however it is worded.
         if (askedForRepeat(delegationId, heard, options)) {
@@ -1173,7 +1206,11 @@ export function useVoiceLiveConversation({
         const source = reread ?? heard
         const voiceContext = `${source.context}${restatement}`
         const prompt = reread ? reread.prompt : heardPrompt
-        delegatedThroughRef.current = source.through
+
+        // The notice's words were taken when it was shown; newer ones stay for their own hand-off.
+        if (!shown) {
+          delegatedThroughRef.current = source.through
+        }
 
         if (stopOnly && isBareStop(prompt)) {
           void end()

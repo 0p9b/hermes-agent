@@ -188,6 +188,9 @@ export interface LiveTranscriptFragment {
   /** A user fragment's utterance (one per thing the user said; GPT-Live numbers them): whoever acts
    *  on an utterance (a delegation, a card answer, an aside) owns it, and nothing else may. */
   utterance?: number
+  /** Which thing the user said this is, counted by the realtime sockets; a late hand-off names the
+   *  one it is for (`VoiceLiveDelegationOptions.turn`). */
+  turn?: number
   /** The vendor's conversation item the words belong to (one spoken reply, one transcribed user
    *  turn), when it names one. GPT-Live's transcript has no item ids. */
   item?: string
@@ -205,6 +208,8 @@ export interface VoiceLiveDelegationOptions {
   action?: 'aside' | 'ask' | 'cancel' | 'steer'
   /** The utterance this acts on (`LiveTranscriptFragment.utterance`). */
   utterance?: number
+  /** The spoken turn this hands over (`LiveTranscriptFragment.turn`): it reaches Hermes at most once. */
+  turn?: number
 }
 
 export interface VoiceLiveTransport {

@@ -209,7 +209,7 @@ describe('ElevenLabs Realtime over a real socket (documented event sequences)', 
     emit(peer, ...toolCallResponse('resp_ok', 'call_ok', 'list my open pull requests', 'completed'))
     await vi.waitFor(() => expect(h.onDelegation).toHaveBeenCalledTimes(1))
     expect(h.onDelegation.mock.calls[0][0]).toBe('call_ok')
-    expect(h.onDelegation.mock.calls[0][2]).toEqual({ action: 'ask', request: 'list my open pull requests' })
+    expect(h.onDelegation.mock.calls[0][2]).toEqual({ action: 'ask', request: 'list my open pull requests', turn: 2 })
     await vi.waitFor(() => expect(sentOfType('conversation.item.create').length).toBeGreaterThan(1))
     const outputs = script.received.filter(event => (event.item as { type?: string } | undefined)?.type === 'function_call_output')
     expect(outputs.map(event => (event.item as { call_id: string }).call_id)).toEqual(['call_ok'])
