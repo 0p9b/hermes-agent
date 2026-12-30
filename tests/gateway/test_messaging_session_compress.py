@@ -358,3 +358,34 @@ async def _noop_coro():
 async def _record_coro(buf):
     buf.append(True)
     return True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['compressed', 'noop', 'failed', 'raises'])
+async def test_viewer_compress_masks_a_key_in_the_focus(tmp_path, monkeypatch, status):
+    key = 'sk-' + 'proj-' + 'Ab3dE6fG9h' * 4
+    runner, authority, _source, _route, viewer, root, fences = await _setup_messaging_chat(tmp_path)
+    seen, events = [], []
+
+    async def fake_run(_source, _entry, _history, request, **_kwargs):
+        seen.append(request.focus_topic)
+        text = f'Focus: "{request.focus_topic}"'
+        if status == 'raises':
+            raise RuntimeError(text)
+        return ManualCompressionOutcome(text, status, message_count=2)
+
+    monkeypatch.setattr(runner, '_run_manual_compression_outcome', fake_run)
+    monkeypatch.setattr(authority.sessions[root].event_stream, 'publish', lambda _sid, payload, **_kw: events.append(payload))
+    payload = {'focus': f'deploy with {key}'}
+    try:
+        preview = await viewer.dispatch(_mutate_compress(root, fences, {'focus': f'--preview deploy with {key}'}, 'cmp-p'))
+        run = await viewer.dispatch(_mutate_compress(root, fences, payload, 'cmp-r'))
+        retry = await viewer.dispatch(_mutate_compress(root, fences, payload, 'cmp-r'))
+        assert preview['result']['status'] == 'preview' and len(events) == (status == 'compressed')
+        for reply in (preview, run, retry, *events):
+            assert 'deploy with' in json.dumps(reply) and key not in json.dumps(reply), reply
+        # The summariser gets the focus as typed.
+        assert set(seen) == {f'deploy with {key}'}
+    finally:
+        await viewer.close()
+        runner.session_store.close_all_db_handles()
