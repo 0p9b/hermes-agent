@@ -2577,7 +2577,7 @@ def mark_job_run(
             from cron.scheduler_authority import replayable_completions as live
             job["canonical_completions"] = [*live(job_id, job.get("canonical_completions")), execution_id]
         from cron import quota_hold
-        from cron.unreachable_retry import clear_state, plan_oneshot_retry, plan_retry
+        from cron.unreachable_retry import clear_if_moved, clear_state, plan_oneshot_retry, plan_retry
 
         flagged = not success and (model_unreachable or storage_busy)
         cause = "storage_busy" if storage_busy else "model_unreachable"
@@ -2590,6 +2590,8 @@ def mark_job_run(
         if flagged and not is_terminal_job(job):
             if not oneshot_parked:
                 plan_retry(job, cause=cause)
+        elif extra and job.get("schedule", {}).get("kind") == "once":
+            clear_if_moved(job)  # the waiting re-run is still this reminder's pending occurrence
         else:
             # Any run past the transient gate (either outcome) resets the re-run ladder.
             clear_state(job)

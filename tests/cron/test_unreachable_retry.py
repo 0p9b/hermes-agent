@@ -161,7 +161,7 @@ def test_oneshot_that_never_reached_the_model_reruns_then_retires(tmp_cron_home,
 def test_parked_oneshot_rerun_survives_pause_and_resets_on_edit(tmp_cron_home, monkeypatch):
     """Resume keeps the parked re-run (the original time is already spent), making one that passed
     during the pause due at once; a new time starts a fresh ladder instead of an exhausted one."""
-    from cron.jobs import claim_dispatch, pause_job, resume_job, update_job
+    from cron.jobs import claim_dispatch, claim_job_for_fire, pause_job, resume_job, update_job
 
     clock = [datetime.now(UTC)]
     monkeypatch.setattr("cron.jobs._hermes_now", lambda: clock[0])
@@ -178,6 +178,10 @@ def test_parked_oneshot_rerun_survives_pause_and_resets_on_edit(tmp_cron_home, m
         pause_job(jid)
         clock[0] += paused_for
         assert resume_job(jid)["next_run_at"] == parked, "the back-off is neither skipped nor lost"
+
+    assert claim_job_for_fire(jid, manual=True)  # Run Now, still offline: the waiting re-run stays
+    assert mark_job_run(jid, False, "ConnectError: refused")
+    assert get_job(jid)["next_run_at"] == parked
 
     pause_job(jid)
     clock[0] += timedelta(hours=1)
