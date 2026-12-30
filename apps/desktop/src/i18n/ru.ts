@@ -230,6 +230,7 @@ export const ruOverrides = {
       ackWeb: 'Сейчас проверю.',
       promptApproval: what => `Hermes хочет ${what}. Продолжить? Скажите да или нет.`,
       promptChoices: list => `Варианты: ${list}.`,
+      promptNotChosen: 'Я ничего не выбрал.',
       fullAnswerInChat: 'Полный ответ — в чате.',
       progressCode: 'Всё ещё работаю, разбираюсь в деталях.',
       progressCodeLater: 'Всё ещё работаю, собираю всё вместе.',
@@ -256,6 +257,9 @@ export const ruOverrides = {
       liveCallAgain: 'Позвонить снова',
       liveError: 'Живой голос',
       liveDelegationFailed: 'Не удалось передать запрос Hermes',
+      liveNotHandedOff: 'Ваш запрос не передан',
+      liveNotHandedOffBody: words => `Услышано: «${words}». Отправьте его сейчас или повторите.`,
+      liveNotHandedOffSpoken: 'Я вас услышал, но не смог передать запрос. Повторите, пожалуйста.',
       liveUnavailable: reason =>
         `Живой голосовой чат недоступен: ${reason}. Вместо него используется распознавание речи.`
     },

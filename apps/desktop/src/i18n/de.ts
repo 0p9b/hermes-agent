@@ -550,6 +550,7 @@ export const deOverrides = {
       ackWeb: 'Ich sehe gleich nach.',
       promptApproval: what => `Hermes möchte ${what}. Soll es weitermachen? Sag ja oder nein.`,
       promptChoices: list => `Deine Optionen: ${list}.`,
+      promptNotChosen: 'Ich habe nichts ausgewählt.',
       fullAnswerInChat: 'Die vollständige Antwort steht im Chat.',
       progressCode: 'Ich bin noch dran und gehe die Details durch.',
       progressCodeLater: 'Ich arbeite noch und setze alles zusammen.',
@@ -576,6 +577,9 @@ export const deOverrides = {
       liveCallAgain: 'Erneut anrufen',
       liveError: 'Live-Sprache',
       liveDelegationFailed: 'Anfrage konnte nicht an Hermes übergeben werden',
+      liveNotHandedOff: 'Deine Anfrage wurde nicht weitergegeben',
+      liveNotHandedOffBody: words => `Gehört: „${words}“. Sende sie jetzt oder sag sie noch einmal.`,
+      liveNotHandedOffSpoken: 'Ich habe dich gehört, konnte das aber nicht weitergeben. Bitte sag es noch einmal.',
       liveUnavailable: reason =>
         `Live-Sprachchat ist nicht verfügbar: ${reason}. Stattdessen wird Sprache-zu-Text verwendet.`
     },

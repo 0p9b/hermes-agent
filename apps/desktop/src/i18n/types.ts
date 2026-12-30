@@ -552,6 +552,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       ackWeb: string
       promptApproval: (what: string) => string
       promptChoices: (list: string) => string
+      promptNotChosen: string
       fullAnswerInChat: string
       /** Progress lines: plain words for where the task is, never a tool's name. Each kind has a
        *  second line (`…Later`) for the next one, so the same words never come twice in a row. */
@@ -580,6 +581,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       liveCallAgain: string
       liveError: string
       liveDelegationFailed: string
+      liveNotHandedOff: string
+      liveNotHandedOffBody: (words: string) => string
+      liveNotHandedOffSpoken: string
       liveUnavailable: (reason: string) => string
     }
     // Native OS notification copy (titles + generic fallback bodies). Dynamic

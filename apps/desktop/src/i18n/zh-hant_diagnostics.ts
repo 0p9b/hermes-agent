@@ -84,6 +84,7 @@ export const zhHantDiagnostics = {
       ackWeb: '我這就查一下。',
       promptApproval: what => `Hermes 想要${what}。要繼續嗎？請說是或否。`,
       promptChoices: list => `選項：${list}。`,
+      promptNotChosen: '我還沒有選擇任何選項。',
       fullAnswerInChat: '完整回答在聊天裡。',
       progressCode: '還在處理，正在看細節。',
       progressCodeLater: '還在處理，正在整理到一起。',
@@ -110,6 +111,9 @@ export const zhHantDiagnostics = {
       liveCallAgain: '重新通話',
       liveError: '即時語音',
       liveDelegationFailed: '無法將請求交給 Hermes',
+      liveNotHandedOff: '你的請求沒有轉達',
+      liveNotHandedOffBody: words => `聽到：「${words}」。請立即傳送，或再說一次。`,
+      liveNotHandedOffSpoken: '我聽到了，但沒能轉達。請再說一次。',
       liveUnavailable: reason => `即時語音對話無法使用：${reason}。已改用語音轉文字。`
     },
     native: {

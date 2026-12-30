@@ -342,6 +342,7 @@ export const zhOverrides = {
       ackWeb: '我这就查一下。',
       promptApproval: what => `Hermes 想要${what}。要继续吗？请说是或否。`,
       promptChoices: list => `选项：${list}。`,
+      promptNotChosen: '我还没有选择任何选项。',
       fullAnswerInChat: '完整回答在聊天里。',
       progressCode: '还在处理，正在看细节。',
       progressCodeLater: '还在处理，正在整理到一起。',
@@ -368,6 +369,9 @@ export const zhOverrides = {
       liveCallAgain: '重新通话',
       liveError: '实时语音',
       liveDelegationFailed: '无法将请求交给 Hermes',
+      liveNotHandedOff: '你的请求没有转达',
+      liveNotHandedOffBody: words => `听到：“${words}”。请立即发送，或再说一遍。`,
+      liveNotHandedOffSpoken: '我听到了，但没能转达。请再说一遍。',
       liveUnavailable: reason => `实时语音聊天不可用：${reason}。已改用语音转文字。`
     },
     native: {

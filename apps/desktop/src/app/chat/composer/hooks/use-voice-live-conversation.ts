@@ -976,7 +976,13 @@ export function useVoiceLiveConversation({
             return
           }
 
-          void askedCard.claim(utteranceIdRef.current, utterance)
+          const claim = askedCard.claim(utteranceIdRef.current, utterance)
+
+          // Words the card took are used up: they never open the next answer ("don't send it" / "Cancel").
+          if (claim) {
+            const heard = delegationPrompt(session.contextWindow(), delegatedThroughRef.current)
+            void cardHandled(claim, heard.through, cancelEpochRef.current)
+          }
 
           if (isVoiceStopCommand(utterance)) {
             stopTimerRef.current = window.setTimeout(() => {
@@ -1431,12 +1437,10 @@ export function useVoiceLiveConversation({
 
     /** Before any reply: ask a blocking card aloud once, or say a progress line on a long silence. */
     const speakWhileWaiting = (now: number, hasReply: boolean) => {
-      const prompts = latest.current.voicePrompts
-      const prompt = prompts?.pending() ?? null
+      const prompt = latest.current.voicePrompts?.pending() ?? null
 
-      if (prompt && askedCard.isNew(prompt) && floorRef.current.free(now)) {
-        askedCard.markAsked(prompt)
-        session.speak(delegationId, prompts?.speech(prompt) ?? prompt.question)
+      if (prompt && askedCard.isDue(prompt) && floorRef.current.free(now)) {
+        session.speak(delegationId, askedCard.ask(prompt))
       }
 
       const note = progressNoteRef.current

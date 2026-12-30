@@ -550,6 +550,7 @@ export const frOverrides = {
       ackWeb: 'Je vérifie tout de suite.',
       promptApproval: what => `Hermes veut ${what}. Il continue ? Dites oui ou non.`,
       promptChoices: list => `Vos options : ${list}.`,
+      promptNotChosen: 'Je n’ai rien choisi.',
       fullAnswerInChat: 'La réponse complète est dans le chat.',
       progressCode: 'Je suis toujours dessus, je regarde les détails.',
       progressCodeLater: 'Je continue, je rassemble le tout.',
@@ -576,6 +577,9 @@ export const frOverrides = {
       liveCallAgain: 'Rappeler',
       liveError: 'Voix en direct',
       liveDelegationFailed: 'Impossible de transmettre la demande à Hermes',
+      liveNotHandedOff: 'Votre demande n’a pas été transmise',
+      liveNotHandedOffBody: words => `Entendu : « ${words} ». Envoyez-la maintenant ou répétez-la.`,
+      liveNotHandedOffSpoken: 'Je vous ai entendu, mais je n’ai pas pu transmettre votre demande. Veuillez la répéter.',
       liveUnavailable: reason =>
         `Le chat vocal en direct n'est pas disponible : ${reason}. Utilisation de la reconnaissance vocale à la place.`
     },

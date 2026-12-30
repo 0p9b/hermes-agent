@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $autoSpeakReplies } from '@/store/voice-prefs'
+import type { VoicePrompts } from '@/store/voice-prompts'
 
 import type { MicRecording } from './use-mic-recorder'
 import { useVoiceConversation } from './use-voice-conversation'
@@ -68,8 +69,9 @@ vi.mock('./use-mic-recorder', async () => ({
   useMicRecorder: () => ({ handle: micHandle, levelStore: { get: () => 0, listen: () => () => undefined } })
 }))
 
-/** A chained turn running Hermes' research ("busy"), with its mid-turn speech monitor armed. */
-async function runningTurn(said: string) {
+/** A chained turn running Hermes' research ("busy"), with its mid-turn speech monitor armed (and, given
+ *  `voicePrompts`, their card read aloud). */
+async function runningTurn(said: string, voicePrompts?: VoicePrompts) {
   const heard = ['Find the top three stories on Hacker News.', said]
   const onAside = vi.fn(async (_text: string) => true)
   const onInterrupt = vi.fn()
@@ -85,7 +87,8 @@ async function runningTurn(said: string) {
         onInterrupt,
         onSubmit,
         onTranscribeAudio: async () => heard.shift() ?? '',
-        pendingResponse: () => null
+        pendingResponse: () => null,
+        voicePrompts
       }),
     { initialProps: { busy: false } }
   )
@@ -99,6 +102,12 @@ async function runningTurn(said: string) {
     hook.result.current.stopTurn()
   })
   await waitFor(() => expect(mocks.barge).toHaveLength(1))
+
+  const card = voicePrompts?.pending()
+
+  if (card) {
+    await waitFor(() => expect(mocks.playSpeechText.mock.calls.map(([text]) => text)).toContain(card.question))
+  }
   const acks = mocks.playSpeechText.mock.calls.length
 
   // The user talks while Hermes works.
@@ -243,5 +252,30 @@ describe('chained Voice Chat: speech while a turn runs', () => {
     expect(answer).toHaveBeenCalledWith(prompt, 'Yes, go ahead.')
     expect(onAside).not.toHaveBeenCalled()
     expect(onInterrupt).not.toHaveBeenCalled()
+  })
+
+  it('an unclear answer to a card keeps the turn and has the card read again (#176125)', async () => {
+    const prompt = {
+      choices: ['Cancel', 'Send'],
+      key: 'clarify:r1:q0',
+      kind: 'clarify' as const,
+      question: 'Send the invoice to Dana?',
+      sessionId: 's1'
+    }
+
+    const answer = vi.fn(async () => 'again' as const)
+    const { onAside, onInterrupt, onSubmit } = await runningTurn("Don't send it.", {
+      answer,
+      pending: () => prompt,
+      speech: (p, again) => (again ? `Again: ${p.question}` : p.question)
+    })
+
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith(prompt, "Don't send it."))
+    await waitFor(() =>
+      expect(mocks.playSpeechText.mock.calls.map(([text]) => text)).toContain('Again: Send the invoice to Dana?')
+    )
+    expect(onAside).not.toHaveBeenCalled()
+    expect(onInterrupt).not.toHaveBeenCalled()
+    expect(onSubmit).toHaveBeenCalledOnce()
   })
 })

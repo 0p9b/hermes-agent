@@ -14,6 +14,8 @@ export class LiveAskedCard {
   /** The card asked aloud (its key), and the one already answered by voice. */
   private asked: null | string = null
   private answered: null | string = null
+  /** The card whose answer picked nothing: read once more. It still takes answers meanwhile. */
+  private unclear: null | string = null
   /** What each recent utterance went to: whether it answered the asked card (null: no card was
    *  pending when it was first claimed). */
   private readonly owners = new Map<number, null | Promise<boolean>>()
@@ -21,13 +23,18 @@ export class LiveAskedCard {
   /** The session's cards, read when used (the composer passes a fresh object each render). */
   constructor(private readonly prompts: () => undefined | VoicePrompts) {}
 
-  /** Card `prompt` has not been read aloud yet. */
-  isNew(prompt: VoicePrompt): boolean {
-    return prompt.key !== this.asked
+  /** Card `prompt` must be read aloud: it was not yet, or the answer to it was unclear. */
+  isDue(prompt: VoicePrompt): boolean {
+    return prompt.key !== this.asked || prompt.key === this.unclear
   }
 
-  markAsked(prompt: VoicePrompt): void {
+  /** What to say to ask `prompt`, now marked as asked. */
+  ask(prompt: VoicePrompt): string {
+    const again = prompt.key === this.unclear
     this.asked = prompt.key
+    this.unclear = null
+
+    return this.prompts()?.speech(prompt, again) ?? prompt.question
   }
 
   /** Claim utterance `id`: whether its words answered the card asked aloud (null: no card was
@@ -49,7 +56,7 @@ export class LiveAskedCard {
   }
 
   /** The user's words answering the card asked aloud: null when no asked card is pending, else
-   *  whether they answered it (then nothing else may use them). */
+   *  whether they were for it (then nothing else may use them), clear or not. */
   private answer(text: string): null | Promise<boolean> {
     const prompts = this.prompts()
     const prompt: null | VoicePrompt = prompts?.pending() ?? null
@@ -66,11 +73,15 @@ export class LiveAskedCard {
 
     return prompts.answer(prompt, text).then(
       answered => {
-        if (!answered) {
+        if (answered !== true) {
           this.answered = null
         }
 
-        return answered
+        if (answered === 'again') {
+          this.unclear = prompt.key
+        }
+
+        return answered !== false
       },
       () => {
         this.answered = null

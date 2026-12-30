@@ -553,6 +553,7 @@ export const esOverrides = {
       ackWeb: 'Lo compruebo ahora.',
       promptApproval: what => `Hermes quiere ${what}. ¿Sigue adelante? Di sí o no.`,
       promptChoices: list => `Tus opciones: ${list}.`,
+      promptNotChosen: 'No he elegido nada.',
       fullAnswerInChat: 'La respuesta completa está en el chat.',
       progressCode: 'Sigo en ello, revisando los detalles.',
       progressCodeLater: 'Sigo trabajando, juntándolo todo.',
@@ -579,6 +580,9 @@ export const esOverrides = {
       liveCallAgain: 'Llamar de nuevo',
       liveError: 'Voz en vivo',
       liveDelegationFailed: 'No se pudo pasar la solicitud a Hermes',
+      liveNotHandedOff: 'Tu solicitud no se transmitió',
+      liveNotHandedOffBody: words => `He oído: «${words}». Envíala ahora o dila otra vez.`,
+      liveNotHandedOffSpoken: 'Te he oído, pero no he podido transmitirlo. Dilo otra vez, por favor.',
       liveUnavailable: reason =>
         `El chat de voz en vivo no está disponible: ${reason}. Se usará voz a texto en su lugar.`
     },

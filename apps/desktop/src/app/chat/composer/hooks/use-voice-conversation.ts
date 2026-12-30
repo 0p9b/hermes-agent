@@ -323,6 +323,8 @@ export function useVoiceConversation({
   voicePromptsRef.current = voicePrompts
   // The card asked aloud (its key): the next utterance answers it.
   const askedPromptRef = useRef<null | string>(null)
+  // The card whose spoken answer picked nothing: it is read once more, and still takes answers.
+  const unclearPromptRef = useRef<null | string>(null)
 
   /** The utterance answers the card asked aloud: true when it did (nothing else may use it). */
   const answerAskedPrompt = useCallback(async (transcript: string): Promise<boolean> => {
@@ -333,7 +335,10 @@ export function useVoiceConversation({
       return false
     }
 
-    return prompts.answer(prompt, transcript).catch(() => false)
+    const answered = await prompts.answer(prompt, transcript).catch(() => false)
+    unclearPromptRef.current = answered === 'again' ? prompt.key : null
+
+    return answered !== false
   }, [])
   // The barge capture tripped while the turn was still running: its words go to that turn.
   const bargedMidTurnRef = useRef(false)
@@ -1641,13 +1646,17 @@ export function useVoiceConversation({
       const prompts = voicePromptsRef.current
       const prompt = prompts?.pending() ?? null
 
-      if (!prompts || !prompt || prompt.key === askedPromptRef.current || $voicePlayback.get().status === 'speaking') {
+      const again = prompt !== null && prompt.key === unclearPromptRef.current
+      const due = again || prompt?.key !== askedPromptRef.current
+
+      if (!prompts || !prompt || !due || $voicePlayback.get().status === 'speaking') {
         return
       }
 
       askedPromptRef.current = prompt.key
+      unclearPromptRef.current = null
       ackGate.stopWatching()
-      void playSpeechText(prompts.speech(prompt), { ...ownerRef.current, source: 'voice-conversation' })
+      void playSpeechText(prompts.speech(prompt, again), { ...ownerRef.current, source: 'voice-conversation' })
     }, VOICE_PROMPT_POLL_MS)
 
     return () => window.clearInterval(timer)

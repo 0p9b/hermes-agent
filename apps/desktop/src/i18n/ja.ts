@@ -264,6 +264,7 @@ export const jaOverrides = {
       ackWeb: '今確認します。',
       promptApproval: what => `Hermesが次を実行しようとしています: ${what}。進めてよいですか？「はい」か「いいえ」で答えてください。`,
       promptChoices: list => `選択肢: ${list}。`,
+      promptNotChosen: 'まだ何も選んでいません。',
       fullAnswerInChat: '詳しい回答はチャットにあります。',
       progressCode: 'まだ作業中です。細かいところを確認しています。',
       progressCodeLater: 'まだ作業中です。全体をまとめています。',
@@ -290,6 +291,9 @@ export const jaOverrides = {
       liveCallAgain: 'もう一度かける',
       liveError: 'ライブ音声',
       liveDelegationFailed: 'リクエストを Hermes に渡せませんでした',
+      liveNotHandedOff: 'リクエストは渡されませんでした',
+      liveNotHandedOffBody: words => `聞き取った内容: 「${words}」。今すぐ送信するか、もう一度話してください。`,
+      liveNotHandedOffSpoken: '聞こえましたが、渡せませんでした。もう一度話してください。',
       liveUnavailable: reason => `ライブ音声チャットは利用できません: ${reason}。代わりに音声認識を使います。`
     },
     native: {

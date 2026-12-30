@@ -104,6 +104,7 @@ export const arDiagnostics = {
       ackWeb: 'سأتحقق من ذلك الآن.',
       promptApproval: what => `يريد Hermes ${what}. هل يتابع؟ قل نعم أو لا.`,
       promptChoices: list => `خياراتك: ${list}.`,
+      promptNotChosen: 'لم أختر أي شيء.',
       fullAnswerInChat: 'الإجابة الكاملة في المحادثة.',
       progressCode: 'ما زلت أعمل، أراجع التفاصيل الآن.',
       progressCodeLater: 'ما زلت أعمل، أجمع كل شيء معًا.',
@@ -130,6 +131,9 @@ export const arDiagnostics = {
       liveCallAgain: 'اتصل مجددًا',
       liveError: 'الصوت المباشر',
       liveDelegationFailed: 'تعذّر تسليم الطلب إلى Hermes',
+      liveNotHandedOff: 'لم يُمرَّر طلبك',
+      liveNotHandedOffBody: words => `سمعت: «${words}». أرسله الآن أو قله مرة أخرى.`,
+      liveNotHandedOffSpoken: 'سمعتك، لكن لم أتمكن من تمرير ذلك. من فضلك قله مرة أخرى.',
       liveUnavailable: reason => `المحادثة الصوتية المباشرة غير متاحة: ${reason}. يُستخدم تحويل الكلام إلى نص بدلًا منها.`
     },
     native: {

@@ -508,6 +508,7 @@ export const en: Translations = {
       ackWeb: 'Checking that now.',
       promptApproval: what => `Hermes wants to ${what}. Should it go ahead? Say yes or no.`,
       promptChoices: list => `Your options: ${list}.`,
+      promptNotChosen: 'I have not chosen anything.',
       fullAnswerInChat: 'The full answer is in the chat.',
       progressCode: 'Still on it, working through the details now.',
       progressCodeLater: 'Still working, putting it all together.',
@@ -534,6 +535,9 @@ export const en: Translations = {
       liveCallAgain: 'Call again',
       liveError: 'Live voice',
       liveDelegationFailed: 'Could not hand the request to Hermes',
+      liveNotHandedOff: 'Your request was not passed on',
+      liveNotHandedOffBody: words => `Heard: “${words}”. Send it now, or say it again.`,
+      liveNotHandedOffSpoken: 'I heard you, but I could not pass that on. Please say it again.',
       liveUnavailable: reason => `Live voice chat is not available: ${reason}. Using speech-to-text instead.`
     },
     native: {
