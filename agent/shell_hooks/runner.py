@@ -12,7 +12,7 @@ from agent.shell_hooks.consent import _unapproved_change, allowlist_entry_for
 from agent.shell_hooks.rewake import WAKE_EXIT_CODE, start, wake_output
 from agent.shell_hooks.spawn import spawn_hook
 from agent.shell_hooks.spec import _BLOCKING_EVENTS, _TOOL_EVENTS, MAX_TIMEOUT_SECONDS, ShellHookSpec
-from agent.shell_hooks.wire import _DEFAULT_BLOCK_MESSAGE, _is_json_object, _parse_response, _serialize_payload
+from agent.shell_hooks.wire import _DEFAULT_BLOCK_MESSAGE, _is_json_object, _parse_response, _serialize_payload, session_cwd
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ def _make_callback(spec: ShellHookSpec) -> Callable[..., Optional[dict[str, Any]
         if spec.async_rewake:  # never waits, never directs: the event goes on at once
             start(spec, getattr(_callback, "shell_hook_key", None), kwargs, _serialize_payload(spec.event, kwargs))
             return None
-        return _evaluate_result(spec, spawn_hook(spec, _serialize_payload(spec.event, kwargs)))
+        return _evaluate_result(spec, spawn_hook(spec, _serialize_payload(spec.event, kwargs), cwd=session_cwd(kwargs)))
 
     _callback.__name__ = _callback.__qualname__ = f"shell_hook[{spec.event}:{spec.command}]"
     return _callback
@@ -122,9 +122,10 @@ def run_once(spec: ShellHookSpec, kwargs: dict[str, Any]) -> dict[str, Any]:
     An ``async_rewake`` hook runs in the foreground here, capped at the synchronous maximum, and reports
     the wake it would deliver."""
     if spec.async_rewake:
-        result = spawn_hook(replace(spec, timeout=min(spec.timeout, MAX_TIMEOUT_SECONDS)), _serialize_payload(spec.event, kwargs))
+        result = spawn_hook(replace(spec, timeout=min(spec.timeout, MAX_TIMEOUT_SECONDS)), _serialize_payload(spec.event, kwargs),
+                            cwd=session_cwd(kwargs))
         result["parsed"] = {"wake": wake_output(result) if result["returncode"] == WAKE_EXIT_CODE else None}
         return result
-    result = spawn_hook(spec, _serialize_payload(spec.event, kwargs))
+    result = spawn_hook(spec, _serialize_payload(spec.event, kwargs), cwd=session_cwd(kwargs))
     result["parsed"] = _evaluate_result(spec, result)
     return result

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -36,7 +37,9 @@ def session_cwd(kwargs: dict[str, Any]) -> str:
 
 def _payload_fields(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Common stdin/POST payload fields (shared with outbound webhooks); key order is wire order."""
-    cwd = session_cwd(kwargs)
+    cwd, args = session_cwd(kwargs), kwargs.get("args")
+    if kwargs.get("tool_name") == "terminal" and isinstance(args, dict) and isinstance(args.get("workdir"), str):
+        cwd = os.path.join(cwd, os.path.expanduser(args["workdir"]))  # where THIS command runs
     from hermes_cli.profiles import get_active_profile_name
     from agent.delegation_context import owned_kanban_task
     extra = {k: v for k, v in kwargs.items() if k not in _TOP_LEVEL_PAYLOAD_KEYS}

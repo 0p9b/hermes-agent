@@ -9,6 +9,7 @@ covered in ``test_shell_hooks_consent.py``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -91,11 +92,43 @@ class TestHookCwd:
         monkeypatch.chdir(process_cwd)
         terminal_tool.record_session_cwd("t-99", str(task_dir))
         try:
-            payload = json.loads(shell_hooks.wire._serialize_payload(
-                "post_tool_call", {"task_id": "t-99", "session_id": "sess-1"}))
+            fired = {"task_id": "t-99", "session_id": "sess-1", "tool_name": "terminal"}
+            payload, elsewhere, relative = (
+                json.loads(shell_hooks.wire._serialize_payload("post_tool_call", {**fired, "args": args}))["cwd"]
+                for args in ({"command": "ls"}, {"command": "ls", "workdir": str(tmp_path)}, {"command": "ls", "workdir": "sub"}))
         finally:
             terminal_tool.clear_session_cwd("t-99")
-        assert payload["cwd"] == str(task_dir)
+        assert payload == str(task_dir)
+        assert (elsewhere, relative) == (str(tmp_path), str(task_dir / "sub"))  # the call's own workdir
+
+    @pytest.mark.platforms("posix")  # POSIX shell script
+    def test_hook_process_runs_in_the_session_cwd(self, tmp_path, monkeypatch):
+        from tools import terminal_tool
+
+        process_cwd, task_dir = tmp_path / "process", tmp_path / "proj"
+        process_cwd.mkdir()
+        task_dir.mkdir()
+        monkeypatch.chdir(process_cwd)
+        _write_script(process_cwd, "pwd.sh", "#!/bin/sh\ncat >/dev/null\nprintf '{\"context\": \"%s\"}' \"$(pwd -P)\"\n")
+        terminal_tool.record_session_cwd("t-7", str(task_dir))
+        try:
+            out = shell_hooks.runner._make_callback(shell_hooks.spec.ShellHookSpec(event="pre_llm_call", command="./pwd.sh"))(
+                session_id="s", task_id="t-7")
+        finally:
+            terminal_tool.clear_session_cwd("t-7")
+        assert out == {"context": os.path.realpath(task_dir)}
+
+    def test_only_the_script_path_is_made_absolute(self, tmp_path, monkeypatch):
+        """``check.py`` still starts after the session moved; its own arguments stay as written even
+        when they name a file in the launch dir."""
+        (tmp_path / "check.py").write_text("import os, sys\nprint(sys.argv[1:], os.path.basename(os.getcwd()))\n", encoding="utf-8")
+        (tmp_path / "README.md").touch()
+        (tmp_path / "proj").mkdir()
+        monkeypatch.chdir(tmp_path)
+        result = shell_hooks.spawn.spawn_hook(
+            shell_hooks.spec.ShellHookSpec(event="pre_tool_call", command=f'"{sys.executable}" check.py --exclude README.md'),
+            "{}", cwd=str(tmp_path / "proj"))
+        assert (result["returncode"], result["stdout"].strip()) == (0, "['--exclude', 'README.md'] proj"), result
 
 
 # ── Matcher behaviour ─────────────────────────────────────────────────────
