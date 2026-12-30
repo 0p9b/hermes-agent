@@ -28,6 +28,7 @@ class OAuthServerConfig:
     override_redirect_iss: str | None = None
     advertise_device_endpoint: bool = True
     form_encoded_by_default: bool = False  # as GitHub: JSON only for a request that accepts application/json
+    refresh_grant: bool = True  # False: not advertised, refused at registration, never issued
     serve_metadata: bool = True  # answer the authorization-server metadata URLs, else 404
     requests: list[dict[str, Any]] = field(default_factory=list)
     _device_poll_count: int = 0
@@ -45,6 +46,22 @@ class RunningFakeOAuthServer:
     @property
     def protected_resource_metadata_url(self) -> str:
         return f"{self.issuer}/.well-known/oauth-protected-resource"
+
+    def metadata_document(self) -> dict[str, Any]:
+        grants = ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"]
+        doc: dict[str, Any] = {
+            "issuer": self.issuer,
+            "authorization_endpoint": f"{self.issuer}/authorize",
+            "token_endpoint": f"{self.issuer}/token",
+            "registration_endpoint": f"{self.issuer}/register",
+            "response_types_supported": ["code"],
+            "grant_types_supported": [g for g in grants if self.config.refresh_grant or g != "refresh_token"],
+            "code_challenge_methods_supported": ["S256"],
+            "authorization_response_iss_parameter_supported": True,
+        }
+        if self.config.advertise_device_endpoint:
+            doc["device_authorization_endpoint"] = f"{self.issuer}/device/code"
+        return doc
 
     def start(self) -> RunningFakeOAuthServer:
         parent = self
@@ -90,23 +107,7 @@ class RunningFakeOAuthServer:
 
                 if parent.config.serve_metadata and path in (
                         "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
-                    doc: dict[str, Any] = {
-                        "issuer": parent.issuer,
-                        "authorization_endpoint": f"{parent.issuer}/authorize",
-                        "token_endpoint": f"{parent.issuer}/token",
-                        "registration_endpoint": f"{parent.issuer}/register",
-                        "response_types_supported": ["code"],
-                        "grant_types_supported": [
-                            "authorization_code",
-                            "refresh_token",
-                            "urn:ietf:params:oauth:grant-type:device_code",
-                        ],
-                        "code_challenge_methods_supported": ["S256"],
-                        "authorization_response_iss_parameter_supported": True,
-                    }
-                    if parent.config.advertise_device_endpoint:
-                        doc["device_authorization_endpoint"] = f"{parent.issuer}/device/code"
-                    self._send(200, doc)
+                    self._send(200, parent.metadata_document())
                     return
 
                 if path == "/authorize":
@@ -150,6 +151,9 @@ class RunningFakeOAuthServer:
                     if parent.config.dcr_status != 201:
                         self._send(parent.config.dcr_status, {"error": "registration_disabled"})
                         return
+                    if not parent.config.refresh_grant and "refresh_token" in parsed.get("grant_types", []):
+                        self._send(400, {"error": "invalid_client_metadata"})
+                        return
                     self._send(201, {
                         "client_id": parent.config.client_id,
                         "client_name": parsed.get("client_name", "Hermes"),
@@ -180,7 +184,7 @@ class RunningFakeOAuthServer:
                             "access_token": parent.config.access_token,
                             "token_type": "Bearer",
                             "expires_in": parent.config.expires_in,
-                            "refresh_token": parent.config.refresh_token,
+                            **({"refresh_token": parent.config.refresh_token} if parent.config.refresh_grant else {}),
                         })
                         return
                     if grant == "refresh_token":
@@ -211,7 +215,7 @@ class RunningFakeOAuthServer:
                             "access_token": parent.config.access_token,
                             "token_type": "Bearer",
                             "expires_in": parent.config.expires_in,
-                            "refresh_token": parent.config.refresh_token,
+                            **({"refresh_token": parent.config.refresh_token} if parent.config.refresh_grant else {}),
                         })
                         return
                     self._send(400, {"error": "unsupported_grant_type"})

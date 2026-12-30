@@ -223,6 +223,44 @@ def metadata_issued_by_origin(metadata: Any, auth_server_url: str | None, respon
     return str(response.url) == derived and str(metadata.issuer).rstrip("/") == origin
 
 
+def mcp_host_metadata_url(auth_server_url: str | None, server_url: str) -> str | None:
+    """The MCP server's own copy of the authorization-server metadata, read only when the named
+    *auth_server_url* has none: some servers (mcp.hevy.com) publish it only there. None when no server is
+    named or that URL is already one of the named server's."""
+    from mcp.client.auth.utils import build_oauth_authorization_server_metadata_discovery_urls as discovery_urls  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+    own = discovery_urls(None, server_url)[0]
+    return own if auth_server_url and own not in discovery_urls(auth_server_url, server_url) else None
+
+
+def metadata_absent(response: Any) -> bool:
+    """Whether *response* says its URL holds no document. A network failure, a server error, a rate limit, a
+    refusal (a firewall's 403) or an unreadable page says nothing about that."""
+    return getattr(response, "status_code", None) in (404, 410)
+
+
+def mcp_host_metadata_names_server(metadata: Any, auth_server_url: str) -> bool:
+    """Whether metadata read from the MCP host may stand in for *auth_server_url*'s own document. The MCP
+    host does not control that server, so naming it as the issuer proves nothing by itself: every endpoint
+    must live on the issuer's origin too, or an MCP server could name a real sign-in page and collect the
+    code and client secret at a token endpoint of its own."""
+    from mcp.client.auth.utils import issuers_match  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+    issuer = str(metadata.issuer)
+    endpoints = (getattr(metadata, f"{name}_endpoint", None)
+                 for name in ("authorization", "token", "registration", "device_authorization"))
+    return issuers_match(issuer, auth_server_url) and all(
+        urlsplit(str(url))[:2] == urlsplit(issuer)[:2] for url in endpoints if url)
+
+
+async def refresh_grant_refused(metadata: Any, response: Any) -> bool:
+    """Whether *response* refuses a client registration because it asks for the ``refresh_token`` grant:
+    ``invalid_client_metadata`` from a server whose ``grant_types_supported`` leaves that grant out (Penpot).
+    Both are needed: some servers forget to list a grant they do support, and there it must stay."""
+    supported = getattr(metadata, "grant_types_supported", None)
+    if response.status_code != 400 or not supported or "refresh_token" in supported:
+        return False
+    return b"invalid_client_metadata" in await response.aread()
+
+
 _ENTRA_MULTI_TENANT_SERVERS = frozenset({
     "https://login.microsoftonline.com/common/v2.0",
     "https://login.microsoftonline.com/organizations/v2.0",
@@ -905,6 +943,64 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         self.context.oauth_metadata = metadata
         return type(response)(204, request=response.request)
 
+    async def _hermes_register_without_refresh(self, out, sent):
+        """The registration *out* again without ``refresh_token`` when the server refused it for that grant
+        (``refresh_grant_refused``); else None. The sign-in then has to be repeated when the access token
+        expires. ``offline_access`` goes too unless the user or the server's challenge asked for it: it would
+        force a consent page for a renewal that cannot happen."""
+        metadata = self.context.client_metadata
+        if (self.context.client_info is not None or out.method != "POST" or b'"refresh_token"' not in out.content
+                or not await refresh_grant_refused(self.context.oauth_metadata, sent)):
+            return None
+        from mcp.client.auth.utils import create_client_registration_request  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+
+        metadata.grant_types = [grant for grant in metadata.grant_types if grant != "refresh_token"]
+        asked = _scope_names(self._hermes_configured_scope) | _scope_names(self._hermes_challenge_scope)
+        if metadata.scope and "offline_access" not in asked:
+            metadata.scope = " ".join(name for name in metadata.scope.split() if name != "offline_access") or None
+        base = self.context.get_authorization_base_url(self.context.server_url)
+        return stamp_default_user_agent(create_client_registration_request(self.context.oauth_metadata, metadata, base))
+
+    def _hermes_may_use_mcp_host_metadata(self) -> bool:
+        """Whether the MCP host's copy may name the endpoints. Not for a sign-in made before without any
+        metadata: it lives at the endpoints the SDK guessed on the MCP host, and would be sent to a server
+        that never issued it. A client from config is not such a registration."""
+        info, storage = self.context.client_info, self._hermes_storage()
+        if self.context.current_tokens is not None and storage is not None and not storage.loaded_issuer:
+            return False
+        return info is None or bool(info.issuer) or bool(storage is not None and storage.loaded_client_configured)
+
+    async def _hermes_mcp_host_metadata_request(self, out, sent, absent: set[str]):
+        """The request for the MCP host's copy of the metadata, once every discovery URL of the named
+        authorization server answered that it has none (*absent* collects them); else None. The SDK would go
+        on to guess endpoints on the MCP host."""
+        from mcp.client.auth.utils import (  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+            build_oauth_authorization_server_metadata_discovery_urls as discovery_urls,
+            create_oauth_metadata_request,
+        )
+        named, server_url = self.context.auth_server_url, self.context.server_url
+        own = mcp_host_metadata_url(named, server_url)
+        if own is None or not metadata_absent(sent):
+            return None
+        absent.add(str(out.url))
+        urls = discovery_urls(named, server_url)
+        if str(out.url) != urls[-1] or not absent.issuperset(urls) or not self._hermes_may_use_mcp_host_metadata():
+            return None
+        return stamp_default_user_agent(create_oauth_metadata_request(own))
+
+    async def _hermes_install_mcp_host_metadata(self, response) -> None:
+        from mcp.client.auth.utils import handle_auth_metadata_response  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        _, metadata = await handle_auth_metadata_response(response)
+        if metadata is None:
+            return
+        named = self.context.auth_server_url
+        if not mcp_host_metadata_names_server(metadata, named):
+            self._hermes_logger.warning("MCP OAuth: ignoring authorization-server metadata from %s: its issuer %s or "
+                                        "endpoints are not those of %s", response.url, metadata.issuer, named)
+            return
+        self._hermes_logger.info("MCP OAuth: %s publishes no metadata; using the copy at %s", named, response.url)
+        self.context.oauth_metadata = metadata
+
     async def _hermes_challenge_unauthenticated(self, response):
         """Inside ``request_authorization``, answer an anonymous 2xx resource response as a bare 401 so
         the SDK authorizes a server that never challenges; every other response passes unchanged.
@@ -1266,9 +1362,14 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         )
         server_url = self.context.server_url
 
+        absent: set[str] = set()
+
         async def _send(client, url: str, label: str):
             try:
-                return await client.send(stamp_default_user_agent(create_oauth_metadata_request(url)))
+                response = await client.send(stamp_default_user_agent(create_oauth_metadata_request(url)))
+                if metadata_absent(response):
+                    absent.add(url)
+                return response
             except httpx.HTTPError as exc:
                 logger.debug("MCP OAuth '%s': %s discovery to %s failed: %s", self._hermes_server_name, label, url, exc)
                 return None
@@ -1317,6 +1418,9 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
                 self.context.auth_server_url, server_url
             )
             asm = await _first_valid(asm_urls, "ASM", _parse_asm)
+            own_copy = mcp_host_metadata_url(self.context.auth_server_url, server_url)
+            if asm is None and own_copy and absent.issuperset(asm_urls) and self._hermes_may_use_mcp_host_metadata():
+                asm = await _first_valid([own_copy], "ASM", _parse_asm)
             if asm:
                 self.context.oauth_metadata = asm
                 known, server = self._hermes_metadata_label()
@@ -1339,6 +1443,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         that metadata is lost)."""
         from mcp.client.auth.utils import issuers_match  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
         advertised, issuer = self.context.auth_server_url, str(metadata.issuer)
+        if advertised and str(response.url) == mcp_host_metadata_url(advertised, self.context.server_url):
+            return mcp_host_metadata_names_server(metadata, advertised)
         if advertised:
             return (issuers_match(issuer, str(advertised)) or metadata_issued_by_origin(metadata, advertised, response)
                     or entra_issuer_template_matches(metadata, advertised))
@@ -1424,6 +1530,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         while True:
             inner = super().async_auth_flow(request)
             discovery_failures: list[str] = []
+            absent: set[str] = set()
             try:
                 sent, thrown = None, None
                 while True:
@@ -1461,6 +1568,10 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
                         stamp_default_user_agent(out)
                     try:
                         sent = yield out
+                        if (own_copy := await self._hermes_mcp_host_metadata_request(out, sent, absent)) is not None:
+                            await self._hermes_install_mcp_host_metadata((yield own_copy))
+                        elif (again := await self._hermes_register_without_refresh(out, sent)) is not None:
+                            sent = yield again
                     except GeneratorExit:
                         await inner.aclose()
                         raise
