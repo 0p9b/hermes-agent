@@ -1586,7 +1586,8 @@ class HostEnvShell(BaseEnvironment):
         plugin strip keys, plugin secrets and what the config keeps from commands, and those of them that a
         numbered suffix matches too."""
         numbered = _home_declared_key_env() | _bootstrap_token_env_now()
-        withheld = _plugin_terminal_env_strip_folded() | numbered | withheld_from_commands(os.environ)
+        withheld = _plugin_terminal_env_strip_folded() | numbered | withheld_from_commands(
+            {**os.environ, **(current_secret_scope() or {})})
         # The profile-suffixed spelling of a withheld name is withheld with it (``_filter_secret_env``).
         return withheld | _profile_suffixed(withheld) | plugin_secret_env(), numbered
 
