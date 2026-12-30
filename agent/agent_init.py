@@ -1488,6 +1488,9 @@ def _scope_context_length_to_default_runtime(
     ``agent.model``, so carrying the default's window into that runtime is stale. Live
     switch/fallback paths already clear it — direct-start stays consistent with them.
     """
+    from hermes_cli.model_switch_providers import expand_default_alias
+    if (_expanded := expand_default_alias(_agent_cfg)) is not _agent_cfg:
+        _agent_cfg, _model_cfg = _expanded, _expanded["model"]  # the pin describes the alias's own route
     _default = _model_cfg.get("default")
     if isinstance(_default, dict):
         from hermes_cli.config import split_model_config_default
@@ -1508,10 +1511,7 @@ def _scope_context_length_to_default_runtime(
         _configured_base_url, _active_base_url, str(_model_cfg.get("provider") or "").strip(),
         agent.provider, already_normalized=True,
     )
-    _model_mismatch = bool(
-        _configured_default_runtime_model
-        and _configured_default_runtime_model != _active_runtime_model
-    )
+    _model_mismatch = bool(_configured_default_runtime_model) and _configured_default_runtime_model != _active_runtime_model
     if _model_mismatch or _route_mismatch:
         _ra().logger.debug(
             "Ignoring model.context_length=%s for startup runtime %s at %s "
