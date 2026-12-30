@@ -2156,10 +2156,19 @@ Each time the event fires, Hermes spawns a subprocess for every matching hook (m
 ```
 
 `cwd` is where the work happens: the session's working directory (where its terminal last `cd`'d, else the
-configured workspace), or the call's own `workdir` for a `terminal` call that sets one. The script runs in the
-session's directory, so a bare `git status` sees the project the agent is working in; if that is a container
-or SSH path that this machine does not have, or that Hermes may not enter (`/root`), it runs in the Hermes process's own directory. Configure the
-script by absolute or `~` path: the session's directory changes as the agent works.
+configured workspace), or the call's own `workdir` for a `terminal` call that sets one.
+
+A hook configured as a script file (`~/.hermes/agent-hooks/check.sh`, `python3 /opt/hooks/check.py`) runs in the
+session's directory, so a bare `git status` in it sees the project the agent is working in. It runs in the Hermes
+process's own directory instead, and should use `cwd`, when:
+
+- the command does not start with a script file: `python3 -m my_guard`, `python3 -u check.py`, `npx my-guard`,
+  `git diff`. Such commands can load code from the directory they run in, which may be a repo you do not trust.
+- the session's directory is a container or SSH path that this machine does not have or Hermes may not enter
+  (`/root`).
+
+Configure the script by absolute or `~` path. A script that itself runs `python3 -c` or `python3 -m` imports from
+the session's directory first; pass `-P` (Python 3.11+) to stop that.
 
 `profile` names the Hermes agent that fired the hook (`"default"` outside named agents), so one
 script can serve every agent behind a multiplexed gateway; the subprocess also runs with that

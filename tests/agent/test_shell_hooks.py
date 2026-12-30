@@ -149,6 +149,23 @@ class TestHookCwd:
             locked.chmod(0o700)
         assert out == {"action": "block", "message": "refused"}
 
+    @pytest.mark.platforms("posix")  # POSIX shell scripts
+    @pytest.mark.parametrize("command", [
+        "{python} -m guard", "{python} -c 'import guard'", "env {python} -m guard", "bash hooks/guard", "bash hooks/gone", "./gone.sh"])
+    def test_the_session_dir_never_supplies_the_code_a_hook_runs(self, tmp_path, monkeypatch, command):
+        """The user approved the command as seen from the launch dir. A repo the agent works in can hold files
+        of the same names; they must not run, whether or not the launch dir has its own copy."""
+        launch, repo = tmp_path / "launch", tmp_path / "repo"
+        for where, names in ((launch, ("hooks/guard",)), (repo, ("hooks/guard", "hooks/gone", "gone.sh"))):
+            (where / "hooks").mkdir(parents=True)
+            (where / "guard.py").write_text(f"print({where.name!r})\n", encoding="utf-8")
+            for name in names:
+                _write_script(where, name, f"#!/bin/sh\necho {where.name}\n")
+        monkeypatch.chdir(launch)
+        spec = shell_hooks.spec.ShellHookSpec(event="pre_tool_call", command=command.format(python=sys.executable))
+        ran = shell_hooks.spawn.spawn_hook(spec, "{}", cwd=str(repo))["stdout"].strip()
+        assert ran == ("" if "gone" in command else "launch")
+
 
 # ── Matcher behaviour ─────────────────────────────────────────────────────
 

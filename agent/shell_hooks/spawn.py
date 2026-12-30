@@ -4,7 +4,6 @@ its own process group, and reports every outcome (exit, timeout, spawn failure) 
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 import time
@@ -15,6 +14,7 @@ from typing import Any, Callable, Optional
 from hermes_cli._subprocess_compat import IS_WINDOWS, kill_process_tree, split_command_line, windows_hide_flags
 
 from agent.memory_provider import spawn_context_thread
+from agent.shell_hooks.consent import _INTERPRETERS, _LAUNCHERS, _SHELLS, _program_name
 from agent.shell_hooks.spec import ShellHookSpec
 
 # Popen failure -> diagnostic; WinError 193 gets its own below, everything else is str(exc).
@@ -47,18 +47,30 @@ def _windows_script_argv(argv: list[str]) -> list[str]:
     return [_find_bash(), *argv]
 
 
-_INTERPRETER_RE = re.compile(r"(python|bash|sh|zsh|fish|node|bun|deno|ruby|perl|php|pwsh|powershell)[\d.]*(\.exe)?")
+# Interpreters for which the script file alone decides what runs. Not bun, deno or tsx: those also read a
+# config from the working directory, and it can load code.
+_SCRIPT_RUNNERS = _SHELLS | {"python", "pythonw", "py", "pypy", "node", "ruby", "perl", "php"}
 
 
-def _anchor_script(argv: list[str]) -> None:
-    """Make a relative script path this process can see absolute, so the hook still starts after the session moves:
-    the command itself and, when that is an interpreter, its first non-flag argument. Other arguments are the
-    hook's own and stay as written (``check.py --exclude README.md`` names a pattern, not a path)."""
-    script = next((i for i, arg in enumerate(argv) if i and not arg.startswith("-")), 0)
-    is_interpreter = _INTERPRETER_RE.fullmatch(os.path.basename(argv[0]).lower())
-    for at in {0, script} if is_interpreter else {0}:
-        if (at or os.path.dirname(argv[0])) and os.path.isfile(argv[at]):  # a bare command is a PATH lookup
-            argv[at] = os.path.abspath(argv[at])
+def _enter_session_dir(argv: list[str], cwd: str) -> Optional[str]:
+    """``cwd`` when the hook can run there, else ``None``: it stays in the process's own directory.
+
+    The approval covers a command as seen from the process's directory, and ``cwd`` may be an untrusted repo, so
+    moving must not change which code loads. Only a command that names its script file by path moves, with that path
+    made absolute in ``argv``; ``python -m guard``, ``npx x``, ``env ...`` or a missing script stay. The hook's
+    other arguments are its own and stay as written (``check.py --exclude README.md`` names a pattern)."""
+    if not (os.path.isdir(cwd) and os.access(cwd, os.X_OK)):  # a container/SSH path: absent here, or ``/root``
+        return None
+    name, by_path = _program_name(argv[0]), bool(os.path.dirname(argv[0]))
+    script = 1 if name in _SCRIPT_RUNNERS else 0
+    if not script and (not by_path or name in _INTERPRETERS or name in _LAUNCHERS):
+        return None
+    if script >= len(argv) or not os.path.isfile(argv[script]):
+        return None
+    if by_path:
+        argv[0] = os.path.abspath(argv[0])
+    argv[script] = os.path.abspath(argv[script])
+    return cwd
 
 
 def spawn_hook(spec: ShellHookSpec, stdin_json: str, on_spawn: Optional[Callable[[subprocess.Popen], None]] = None,
@@ -66,7 +78,7 @@ def spawn_hook(spec: ShellHookSpec, stdin_json: str, on_spawn: Optional[Callable
     """The single subprocess site: run ``spec.command`` with ``stdin_json`` on stdin. Same result keys for every outcome.
     ``on_spawn`` receives the live process (an ``async_rewake`` run keeps it to stop the hook early);
     ``output_limit`` keeps only the newest characters of each stream (a background hook may print for hours).
-    It runs in ``cwd``, or in the process's own dir when that is a container/SSH path this host lacks or may not enter (``/root``)."""
+    It runs in ``cwd`` when ``_enter_session_dir`` lets it, else in the process's own directory."""
     result: dict[str, Any] = {"returncode": None, "stdout": "", "stderr": "", "timed_out": False, "elapsed_seconds": 0.0, "error": None}
 
     def failed(error: str) -> dict[str, Any]:
@@ -93,12 +105,10 @@ def spawn_hook(spec: ShellHookSpec, stdin_json: str, on_spawn: Optional[Callable
     from agent.secret_scope import is_multiplex_active
     from agent.session_client_env import cron_origin_env
     from terminal_backends.local import build_subprocess_env
-    run_dir = cwd if os.path.isdir(cwd) and os.access(cwd, os.X_OK) else None
     try:
         if IS_WINDOWS:
             argv = _windows_script_argv(argv)
-        if run_dir:
-            _anchor_script(argv)  # after the Windows mapping, so a bare ``check.py`` is an interpreter's script by now
+        run_dir = _enter_session_dir(argv, cwd)  # after the Windows mapping: a bare ``check.py`` is python's script by now
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding='utf-8', errors='replace', shell=False,
                                 env=build_subprocess_env(scrub_secrets=is_multiplex_active()) | cron_origin_env(), cwd=run_dir,
