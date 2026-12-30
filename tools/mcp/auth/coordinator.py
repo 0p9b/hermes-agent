@@ -30,7 +30,7 @@ from tools.mcp.auth import flows as _auth_flows
 from tools.mcp.auth import storage as _auth_storage
 from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
 from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
-from tools.mcp.call_failures import _TOOL_CALL_REJECTIONS
+from tools.mcp.call_failures import _KEEPALIVE_PROBE, _TOOL_CALL_REJECTIONS
 from tools.mcp.missing_scope import insufficient_scope
 from tools.mcp.models import _sanitize_error
 
@@ -53,6 +53,12 @@ _DISCOVERY_CONTEXT_LEAD = "Could not read authorization-server metadata"
 _SET_ASIDE_RECHECK_MARGIN_SECONDS = 60.0
 # Longest a token endpoint's Retry-After is honored: a bogus one must not disable refresh for a day.
 _MAX_REFRESH_WAIT_SECONDS = 3600.0
+
+# An idle connection renews its sign-in this long before the access token expires (half its lifetime when that
+# is shorter). Some issuers end the refresh token together with the access token: renewing at expiry is then
+# too late, and the server asked for a new sign-in after an idle hour.
+_EARLY_REFRESH_LEAD_SECONDS = 300.0
+_EARLY_REFRESH_RETRY_SECONDS = 60.0
 
 # A concrete Entra tenant endpoint as it appears in an RFC 9207 ``iss``: same front door and ``/v2.0``
 # path shape as the ``{tenantid}`` template, with the tenant spelled out (a GUID on the tenant-specific
@@ -591,6 +597,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         # A refresh token set aside because no metadata could say where it would go; reloaded from disk,
         # and discovery retried, once a token request is due (``async_auth_flow``).
         self._hermes_grant_set_aside = False
+        self._hermes_early_task: asyncio.Task | None = None
+        self._hermes_early_retry_at = 0.0
         # The live metadata document and the server it was fetched for, recorded when the document is
         # installed (``_hermes_metadata_label``): (document, recorded at all, server or None without PRM).
         self._hermes_metadata_labelled: tuple[Any, bool, str | None] = (None, False, None)
@@ -1108,6 +1116,54 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         enforce_refresh_token_issuer(self.context)
         return bool(getattr(self.context.current_tokens, "refresh_token", None))
 
+    async def _hermes_renew_early(self) -> None:
+        """Renew a sign-in that is close to expiry, beside the keepalive that started this. It acts like another
+        Hermes process: the refresh fence, then only the token file, which the next request reloads. No request
+        waits for it, and no failure costs the token in use: at expiry the normal refresh still runs."""
+        from pydantic import ValidationError  # health: allow PLC0415 -- loads with the mcp SDK
+        from mcp.client.auth.exceptions import OAuthFlowError  # health: allow PLC0415 -- keep mcp SDK lazy on startup
+        from mcp.shared.auth import OAuthToken  # health: allow PLC0415 -- keep mcp SDK lazy on startup
+        from tools.mcp.connection import sdk_httpx  # health: allow PLC0415 -- avoid coordinator<->client cycle
+
+        context, storage, httpx = self.context, self._hermes_storage(), sdk_httpx()
+        if storage is None or httpx is None or not context.can_refresh_token() or time.time() < self._hermes_early_retry_at:
+            return
+        stored = await storage.get_tokens()
+        left, issued = getattr(stored, "expires_in", None), storage.issued_lifetime
+        lead = min(_EARLY_REFRESH_LEAD_SECONDS, issued / 2) if issued else _EARLY_REFRESH_LEAD_SECONDS
+        if not left or left > lead:
+            return
+        waiting, until = self._hermes_refresh_wait
+        if waiting == stored.refresh_token and time.monotonic() < until:  # the endpoint's Retry-After
+            return
+        self._hermes_early_retry_at = time.time() + min(_EARLY_REFRESH_RETRY_SECONDS, left / 2)
+        fence = None
+        try:
+            fence = await _auth_storage.acquire_refresh_fence(storage._tokens_path(), timeout=1.0)
+            prior = await storage.get_tokens()
+            if prior is None or prior.refresh_token != context.current_tokens.refresh_token:
+                return  # renewed or signed out meanwhile
+            request = self._prepare_token_request(await super()._refresh_token())
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.send(request)
+            if response.status_code == 429:
+                from agent.retry_utils import parse_retry_after_seconds  # health: allow PLC0415 -- only on a failed refresh
+                self._hermes_early_retry_at += min(parse_retry_after_seconds(response.headers) or 0, _MAX_REFRESH_WAIT_SECONDS)
+            response.raise_for_status()
+            renewed = OAuthToken.model_validate_json(response.content)
+            # A refresh response may omit what did not change (RFC 6749 §6).
+            renewed.refresh_token = renewed.refresh_token or prior.refresh_token
+            renewed.scope = renewed.scope or prior.scope
+            if storage.has_cached_tokens():
+                bind_issuer_from_context(context)
+                await storage.set_tokens(renewed)
+        except (httpx.HTTPError, OAuthFlowError, ValidationError, OSError, _auth_storage.RefreshFenceTimeout) as exc:
+            self._hermes_logger.info("MCP OAuth '%s': early token renewal did not succeed (%s); keeping the current token",
+                                     self._hermes_server_name, type(exc).__name__)
+        finally:
+            if fence is not None:
+                _auth_storage.release_refresh_fence(fence)
+
     async def _store_tokens(self, token_response) -> None:
         self.context.current_tokens = token_response
         self.context.update_token_expiry(token_response)
@@ -1421,6 +1477,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         from mcp.client.auth.exceptions import OAuthFlowError  # health: allow PLC0415 -- keep mcp SDK lazy on startup
         from mcp.client.auth.oauth2 import OAuthRegistrationError  # health: allow PLC0415 -- keep mcp SDK lazy on startup
 
+        if _KEEPALIVE_PROBE.get() and (self._hermes_early_task is None or self._hermes_early_task.done()):
+            self._hermes_early_task = asyncio.create_task(self._hermes_renew_early())
         while True:
             inner = super().async_auth_flow(request)
             discovery_failures: list[str] = []
