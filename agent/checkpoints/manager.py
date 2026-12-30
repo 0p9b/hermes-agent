@@ -1548,26 +1548,7 @@ class CheckpointManager:
                     extra_env={"GIT_LITERAL_PATHSPECS": "1"},
                 )
         else:
-            # A checkpoint taken before the store was excluded holds a copy of it: never check
-            # that out over the live store (it would rewind refs to the captured ones).
-            store_excludes = _exclude_store_args(store.parent, abs_dir)[1:]
-            ignored = set() if file_path else config_ignored(
-                abs_dir, [r.split("\t", 1)[1] for r in tree_out.split("\x00") if "\t" in r])
-            targets = ["--", file_path if file_path else ".", *store_excludes]
-            spec_file: Optional[Path] = None
-            if ignored:
-                spec_file = self._write_exclude_pathspec(
-                    sorted(ignored) + _store_pathspecs(store.parent, abs_dir))
-                targets = [f"--pathspec-from-file={spec_file}", "--pathspec-file-nul"]
-            try:
-                ok, _stdout, err = _run_git(
-                    ["checkout", commit_hash, *targets],
-                    store, abs_dir, timeout=_GIT_TIMEOUT * 2,
-                    index_file=index_file,
-                )
-            finally:
-                if spec_file is not None:
-                    _unlink_quiet(spec_file)
+            ok, err = self._checkout_tree(commit_hash, file_path, tree_out, store, abs_dir, index_file)
 
         if not ok:
             return {"success": False, "error": f"Restore failed: {err}",
@@ -1604,6 +1585,26 @@ class CheckpointManager:
         # the safety snapshot's count/size budget make that tree unreachable.
         self._prune(store, abs_dir, _ref_name(dir_hash))
         return result
+
+    def _checkout_tree(self, commit_hash: str, file_path: Optional[str], tree_out: str, store: Path,
+                       abs_dir: str, index_file: Path) -> tuple[bool, str]:
+        """Check out ``file_path``, else everything but what the user's git config ignores -> (ok, error)."""
+        # A checkpoint taken before the store was excluded holds a copy of it: never check
+        # that out over the live store (it would rewind refs to the captured ones).
+        targets = ["--", file_path or ".", *_exclude_store_args(store.parent, abs_dir)[1:]]
+        ignored = set() if file_path else config_ignored(
+            abs_dir, [r.split("\t", 1)[1] for r in tree_out.split("\x00") if "\t" in r])
+        spec_file: Optional[Path] = None
+        if ignored:
+            spec_file = self._write_exclude_pathspec(sorted(ignored) + _store_pathspecs(store.parent, abs_dir))
+            targets = [f"--pathspec-from-file={spec_file}", "--pathspec-file-nul"]
+        try:
+            ok, _stdout, err = _run_git(["checkout", commit_hash, *targets], store, abs_dir,
+                                        timeout=_GIT_TIMEOUT * 2, index_file=index_file)
+        finally:
+            if spec_file is not None:
+                _unlink_quiet(spec_file)
+        return ok, err
 
     def _ledger_key(self, path: str) -> str:
         """Agent-write ledger key: hash of the marker-walked project dir, for writer and reader alike."""
