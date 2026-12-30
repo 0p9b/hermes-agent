@@ -119,7 +119,6 @@ import { stampSecondaryProfileOwner } from '@/store/session-event-provenance'
 import {
   $attentionSessionIds,
   $focusedRuntimeId,
-  $runtimeStatus,
   $sessionOwnerHoldRevision,
   $sessionTiles,
   $workingSessionIds,
@@ -1594,7 +1593,6 @@ export function useGatewayBoot({
     // its viewers); only this recompute tick remains.
     const pruneTimer = setInterval(() => recomputeKeptGateways(), 60_000)
 
-    const offRuntimeStatus = $runtimeStatus.listen(primaryEdit.drain)
     const offWorking = $workingSessionIds.subscribe(() => recomputeKeptGateways())
     const offAttention = $attentionSessionIds.subscribe(() => recomputeKeptGateways())
     const offActiveSession = $activeSessionId.subscribe(() => recomputeKeptGateways())
@@ -1946,7 +1944,7 @@ export function useGatewayBoot({
       wakeRecovery.dispose()
       reconnectGate.dispose()
       clearInterval(pruneTimer)
-      offRuntimeStatus()
+      primaryEdit.dispose()
       offWorking()
       offAttention()
       offActiveSession()
