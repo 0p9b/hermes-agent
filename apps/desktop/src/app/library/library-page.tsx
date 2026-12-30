@@ -23,9 +23,8 @@ import { chatOfItem, downloadItem, openFileItem, openItemChat } from './library-
 import { ImageGrid, ItemTable, Pager } from './library-collections'
 import { useLibraryCopy } from './library-copy'
 import { filePreviewKind } from './library-file-kind'
-import { FilePreviewView } from './library-file-view'
 import { forgetImageReads } from './library-image-reads'
-import { ImageLightbox, ImagePreview } from './library-image-view'
+import { ItemPreview, usePreviewedItem } from './library-item-preview'
 import { useLibraryPreviewCopy } from './library-preview-copy'
 import { usePreviewBeside } from './library-preview-parts'
 import { useItemIndex } from './use-item-index'
@@ -217,17 +216,13 @@ export function LibraryPage(props: ComponentProps<'section'>) {
   const [queries, setQueries] = useState<Record<ArtifactFilter, string>>({ all: '', image: '', file: '', link: '' })
   const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
   const [preview, setPreview] = useState<null | string>(null)
-  const [lightbox, setLightbox] = useState(false)
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null)
   const [sentinelNode, setSentinelNode] = useState<HTMLDivElement | null>(null)
   const stickyPinned = usePageStickyTitle(scrollNode, sentinelNode)
   const searchRef = useRef<HTMLInputElement>(null)
-  const enlargeRef = useRef<HTMLButtonElement>(null)
   // What opened the preview: its focus returns there when the preview closes.
   const openerRef = useRef<HTMLElement | null>(null)
-  const { chats, items } = index
-
-  const { refresh: checkIndex } = index
+  const { chats, items, refresh: checkIndex } = index
 
   const refreshItems = useCallback(() => {
     forgetImageReads()
@@ -262,12 +257,11 @@ export function LibraryPage(props: ComponentProps<'section'>) {
   )
 
   const page = Math.min(pages[tab], pageCount)
-  const previewIndex = preview ? images.findIndex(item => item.id === preview) : -1
+  const previewed = usePreviewedItem(preview, images, rows)
+  const beside = usePreviewBeside() && previewed !== null
 
-  // The full-window view lives inside a preview: closing the preview closes it too.
   const closePreview = useCallback(() => {
     setPreview(null)
-    setLightbox(false)
     const opener = openerRef.current
     openerRef.current = null
 
@@ -293,13 +287,9 @@ export function LibraryPage(props: ComponentProps<'section'>) {
     setPreview(item.id)
   }, [])
 
-  const files = useMemo(() => rows.filter(item => filePreviewKind(item) !== null), [rows])
-  const fileIndex = preview && previewIndex < 0 ? files.findIndex(item => item.id === preview) : -1
-  const beside = usePreviewBeside()
-
   // The previewed item left the list (a refresh dropped its chat): close it here, so neither view
   // reopens by itself should the item come back.
-  if (preview !== null && previewIndex < 0 && fileIndex < 0) {
+  if (preview !== null && !previewed) {
     closePreview()
   }
   const selectTab = useCallback(
@@ -382,9 +372,6 @@ export function LibraryPage(props: ComponentProps<'section'>) {
     />
   )
 
-  const viewImage =
-    previewIndex >= 0 ? { chats, index: previewIndex, items: images, onDownload: download, onOpenChat: openChat } : null
-
   const tabItems = useMemo(
     () =>
       ARTIFACT_FILTERS.map(kind => ({
@@ -395,28 +382,18 @@ export function LibraryPage(props: ComponentProps<'section'>) {
     [copy.tabs, counts, loading]
   )
 
-  const openPreviewView = viewImage ? (
-    <ImagePreview
-      {...viewImage}
-      backLabel={copy.tabs[tab]}
-      enlargeRef={enlargeRef}
-      onBack={closePreview}
-      onEnlarge={() => setLightbox(true)}
-      onIndex={next => setPreview(images[next]?.id ?? null)}
-    />
-  ) : fileIndex >= 0 ? (
-    <FilePreviewView
+  const previewView = previewed && (
+    <ItemPreview
       backLabel={copy.tabs[tab]}
       chats={chats}
-      index={fileIndex}
-      items={files}
       onBack={closePreview}
       onDownload={download}
-      onIndex={next => setPreview(files[next]?.id ?? null)}
       onOpenChat={openChat}
       onOpenExternal={openFileExternal}
+      onPreview={setPreview}
+      previewed={previewed}
     />
-  ) : null
+  )
 
   return (
     <section
@@ -424,18 +401,18 @@ export function LibraryPage(props: ComponentProps<'section'>) {
       aria-label={t.simplifiedAgents.library}
       className="library-page"
       data-page-surface=""
-      data-preview-beside={openPreviewView && beside ? '' : undefined}
+      data-preview-beside={beside ? '' : undefined}
       onKeyDown={event => {
         // Beside the list, Escape closes the preview from the list too.
-        if (openPreviewView && beside && event.key === 'Escape' && !event.defaultPrevented) {
+        if (beside && event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
           closePreview()
         }
       }}
     >
       <div className="library-stage page-stage" data-scrolls="" ref={setScrollNode}>
-        {openPreviewView && !beside ? (
-          openPreviewView
+        {previewView && !beside ? (
+          previewView
         ) : (
           <>
             <PageHeader description={t.pageDescriptions.library} title={t.simplifiedAgents.library} />
@@ -467,19 +444,10 @@ export function LibraryPage(props: ComponentProps<'section'>) {
         )}
       </div>
 
-      {openPreviewView && beside && (
+      {beside && (
         <aside aria-label={previewCopy.pane} className="library-pane">
-          {openPreviewView}
+          {previewView}
         </aside>
-      )}
-
-      {viewImage && lightbox && (
-        <ImageLightbox
-          {...viewImage}
-          onClose={() => setLightbox(false)}
-          onIndex={next => setPreview(images[next]?.id ?? null)}
-          returnFocus={enlargeRef}
-        />
       )}
     </section>
   )
