@@ -692,4 +692,46 @@ describe('GPT-Live task ids', () => {
       ['d1', 'The plug answered. The tree is off.']
     ])
   })
+
+  it('a list that is cut short names the task on its closing question, not on the first choices', async () => {
+    vi.useFakeTimers()
+    const { delegates, sent, userSays, voiceSays } = liveChannel()
+    const choices = ['The park', 'The garden', 'The beach', 'The museum', 'The market'].map(place => `- ${place}.`)
+    let text = ''
+
+    const hook = renderHook(({ busy }) =>
+      useVoiceLiveConversation({
+        busy,
+        consumePendingResponse: () => { text = '' },
+        enabled: true,
+        onSubmit: vi.fn(),
+        pendingResponse: () => text
+          ? { bubbles: [{ correction: 0, id: 'm1', text }], corrections: 0, id: 'm1', pending: false, text }
+          : null,
+        seedHistory: () => []
+      }), { initialProps: { busy: false } })
+
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+    await act(async () => { await hook.result.current.start() })
+    act(() => {
+      userSays('Where should we go on Sunday?', 1, 400)
+      delegates('d1')
+    })
+    hook.rerender({ busy: true })
+    await wait(2_000)
+    text = ['Here are five choices.', ...choices, '', 'Which would you prefer?'].join('\n')
+    hook.rerender({ busy: false })
+
+    for (let turn = 0; turn < 3; turn += 1) {
+      await wait(1_500)
+      act(() => voiceSays('…'))
+      await wait(3_000)
+    }
+
+    const said = sent.filter(frame => frame.type === 'session.commentary.append')
+    expect(said.length).toBeGreaterThan(1)
+    expect(said.map(frame => frame.delegation_id)).toEqual([...said.slice(1).map(() => null), 'd1'])
+    expect(said.at(-1)?.content).toContain('Which would you prefer?')
+  })
 })

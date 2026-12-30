@@ -1494,8 +1494,9 @@ export function useVoiceLiveConversation({
 
       if (unsaid.length > 0 && mayRelease) {
         // The newest sentence waits for the turn to end (replyHandOff), so the result has words left.
+        // A cut reply still has its closing line or question to come (below): that is its result.
         handOffs.handOver(unsaid, content =>
-          final ? session.speak(delegationId, content) : session.speak(delegationId, content, true)
+          final && !capped.cut ? session.speak(delegationId, content) : session.speak(delegationId, content, true)
         )
         ledger.mark(unsaid)
         handOffs.userSpoke = false
