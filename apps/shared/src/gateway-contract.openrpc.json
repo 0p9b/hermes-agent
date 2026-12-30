@@ -12822,6 +12822,18 @@
             "default": null,
             "title": "Turn Started At"
           },
+          "wait_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wait Notice"
+          },
           "authority_epoch": {
             "title": "Authority Epoch",
             "type": "integer"
