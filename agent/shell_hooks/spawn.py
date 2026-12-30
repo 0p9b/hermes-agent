@@ -66,7 +66,7 @@ def spawn_hook(spec: ShellHookSpec, stdin_json: str, on_spawn: Optional[Callable
     """The single subprocess site: run ``spec.command`` with ``stdin_json`` on stdin. Same result keys for every outcome.
     ``on_spawn`` receives the live process (an ``async_rewake`` run keeps it to stop the hook early);
     ``output_limit`` keeps only the newest characters of each stream (a background hook may print for hours).
-    It runs in ``cwd``, or in the process's own dir when that is a container/SSH path this host does not have."""
+    It runs in ``cwd``, or in the process's own dir when that is a container/SSH path this host lacks or may not enter (``/root``)."""
     result: dict[str, Any] = {"returncode": None, "stdout": "", "stderr": "", "timed_out": False, "elapsed_seconds": 0.0, "error": None}
 
     def failed(error: str) -> dict[str, Any]:
@@ -93,7 +93,7 @@ def spawn_hook(spec: ShellHookSpec, stdin_json: str, on_spawn: Optional[Callable
     from agent.secret_scope import is_multiplex_active
     from agent.session_client_env import cron_origin_env
     from terminal_backends.local import build_subprocess_env
-    run_dir = cwd if os.path.isdir(cwd) else None
+    run_dir = cwd if os.path.isdir(cwd) and os.access(cwd, os.X_OK) else None
     try:
         if IS_WINDOWS:
             argv = _windows_script_argv(argv)

@@ -130,6 +130,25 @@ class TestHookCwd:
             "{}", cwd=str(tmp_path / "proj"))
         assert (result["returncode"], result["stdout"].strip()) == (0, "['--exclude', 'README.md'] proj"), result
 
+    @pytest.mark.platforms("posix")  # directory permissions
+    def test_a_guard_still_blocks_when_the_session_dir_cannot_be_entered(self, tmp_path, monkeypatch):
+        """A container/SSH session in ``/root``: the directory exists on this host but is another user's.
+        Starting the hook there fails, and a guard that did not start lets the tool call through."""
+        from tools import terminal_tool
+
+        locked = tmp_path / "root"
+        locked.mkdir(mode=0o000)
+        monkeypatch.chdir(tmp_path)
+        guard = _write_script(tmp_path, "guard.sh", "#!/bin/sh\necho refused >&2\nexit 2\n")
+        terminal_tool.record_session_cwd("t-root", str(locked))
+        try:
+            out = shell_hooks.runner._make_callback(shell_hooks.spec.ShellHookSpec(event="pre_tool_call", command=str(guard)))(
+                tool_name="terminal", args={"command": "ls"}, task_id="t-root")
+        finally:
+            terminal_tool.clear_session_cwd("t-root")
+            locked.chmod(0o700)
+        assert out == {"action": "block", "message": "refused"}
+
 
 # ── Matcher behaviour ─────────────────────────────────────────────────────
 

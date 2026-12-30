@@ -2158,7 +2158,7 @@ Each time the event fires, Hermes spawns a subprocess for every matching hook (m
 `cwd` is where the work happens: the session's working directory (where its terminal last `cd`'d, else the
 configured workspace), or the call's own `workdir` for a `terminal` call that sets one. The script runs in the
 session's directory, so a bare `git status` sees the project the agent is working in; if that is a container
-or SSH path that does not exist on this machine, it runs in the Hermes process's own directory. Configure the
+or SSH path that this machine does not have, or that Hermes may not enter (`/root`), it runs in the Hermes process's own directory. Configure the
 script by absolute or `~` path: the session's directory changes as the agent works.
 
 `profile` names the Hermes agent that fired the hook (`"default"` outside named agents), so one
