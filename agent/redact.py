@@ -1795,7 +1795,7 @@ def redact_terminal_output(output: str, command: str | None = None, *, force: bo
     secret_file = _command_reads_secret_file(command)
     code_file = not (secret_file or is_env_dump_command(command))
     if not code_file and (force or _redact_enabled()):  # registered values first: a masked one is not found again
-        output = mask_env_values_with_spaces(_redact_exact_values(output), _should_redact_assignment, env_file=secret_file)
+        output = mask_env_values_with_spaces(_redact_exact_values(output), _should_redact_assignment, env_file=not is_env_dump_command(command))
     redacted = redact_sensitive_text(output, force=force, code_file=code_file, secret_file=secret_file)
     # Source-preserving output still gets the Python-repr pass on high-confidence
     # diagnostic lines (pytest ``E   `` introspection, final exception lines): that is
