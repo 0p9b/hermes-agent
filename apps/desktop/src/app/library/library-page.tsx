@@ -23,6 +23,7 @@ import { PageCard, PageSection, PageSectionHeader } from '../redesign/page-secti
 import { chatOfItem, downloadItem, openFileItem, openItemChat } from './library-actions'
 import { ImageGrid, ItemTable, Pager } from './library-collections'
 import { useLibraryCopy } from './library-copy'
+import { LibraryHistory } from './library-history'
 import { ImageLightbox, ImagePreview } from './library-image-view'
 import { MarkdownPreviewView } from './library-markdown-view'
 import { useItemIndex } from './use-item-index'
@@ -442,6 +443,9 @@ export function LibraryPage(props: ComponentProps<'section'>) {
               onRetry={() => void index.refresh()}
               shown={images.length + rows.length}
             />
+            {index.checkedAt !== null && !loading && (
+              <LibraryHistory history={index.history} onRetry={() => void index.refresh()} />
+            )}
           </>
         )}
       </div>
