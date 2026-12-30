@@ -897,6 +897,27 @@ describe('AppContextMenu guest (in-app browser)', () => {
     expect(screen.getByText('Inspect element')).toBeTruthy()
   })
 
+  it('forwards a localhost link from a chat, but not one inside a page that already loads through the forward', async () => {
+    const reachPreviewUrl = vi.fn(async () => 'http://127.0.0.1:45173/')
+
+    installBridge()
+    Object.assign(desktopWindow.hermesDesktop!, { reachPreviewUrl })
+    $connection.set({ mode: 'remote' } as never)
+    mountMenu()
+
+    openGuestContextMenu(10, 10, guestParams({ linkURL: 'http://127.0.0.1:45173/next' }), guestHandle())
+    fireEvent.click(await screen.findByText('Open in in-app browser'))
+    await waitFor(() => expect($previewTabs.get().at(-1)?.target.url).toBe('http://127.0.0.1:45173/next'))
+    expect(reachPreviewUrl).not.toHaveBeenCalled()
+
+    const before = $previewTabs.get().length
+
+    fireEvent.contextMenu(attach('<a href="http://localhost:5173/">dev</a>').querySelector('a')!)
+    fireEvent.click(await screen.findByText('Open in in-app browser'))
+    await waitFor(() => expect($previewTabs.get().at(-1)?.target.url).toBe('http://127.0.0.1:45173/'))
+    expect($previewTabs.get()).toHaveLength(before + 1)
+  })
+
   it('grays out guest edit verbs from Chromium editFlags', async () => {
     installBridge()
     mountMenu()

@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { hostHas } from '@/lib/host-capabilities'
 import { ArrowUpRight } from '@/lib/icons'
 import { IS_MAC } from '@/lib/keybinds/combo'
+import type { AddressSource } from '@/lib/preview-reach'
 import { $alwaysExternalLinks } from '@/store/external-links'
 
 import { resolveBrandIcon } from './brand-icon'
@@ -266,7 +267,10 @@ export function hudForcesNativeLinks(search = typeof window === 'undefined' ? ''
  * browser pane, so it always takes the OS path. The "Always open links in
  * external browser" setting (`$alwaysExternalLinks`) sends every click there.
  */
-export function openLink(href: string, options: { native?: boolean; pane?: LinkPane | null } = {}): void {
+export function openLink(
+  href: string,
+  options: { from?: AddressSource; native?: boolean; pane?: LinkPane | null } = {}
+): void {
   const target = normalizeExternalUrl(href)
 
   if (!target) {
@@ -290,7 +294,11 @@ export function openLink(href: string, options: { native?: boolean; pane?: LinkP
   // pulls the layout/session graph behind it. A static edge would make one
   // link helper drag that whole tree into anything that renders a link. The
   // tab lands a microtask later, which is invisible.
-  void Promise.all([import('@/store/preview'), import('@/app/routes')]).then(([{ openPreview }, { appViewForPath }]) => {
+  void Promise.all([
+    import('@/store/preview'),
+    import('@/app/routes'),
+    import('@/lib/preview-reach')
+  ]).then(([{ openPreview }, { appViewForPath }, { openReachable }]) => {
     // The in-app browser is the chat's side pane. From any other page
     // (Plugins, Connections, Settings) it would load out of sight, so the
     // click looked dead: hand those links to the OS browser instead.
@@ -303,9 +311,16 @@ export function openLink(href: string, options: { native?: boolean; pane?: LinkP
       return
     }
 
-    openPreview({ kind: 'url', label: hostPathLabel(target), source: target, url: target })
+    void openReachable({ kind: 'url', label: hostPathLabel(target), source: target, url: target }, openPreview, {
+      from: options.from
+    })
   })
 }
+
+/** The chat a link belongs to when that is not the one in front (a pinned note's), marked on the
+ *  note as `data-link-chat`. */
+export const linkSource = (element: Element | null): string | undefined =>
+  element?.closest<HTMLElement>('[data-link-chat]')?.dataset.linkChat
 
 /** What a link is rendered in: a chat (whose side pane is the in-app browser) or a page. */
 export type LinkPane = 'chat' | 'page'
@@ -383,7 +398,11 @@ export function ExternalLink({
         }
 
         event.preventDefault()
-        openLink(target, { native: native || wantsNativeBrowser(event.nativeEvent), pane })
+        openLink(target, {
+          from: linkSource(event.currentTarget),
+          native: native || wantsNativeBrowser(event.nativeEvent),
+          pane
+        })
       }}
       rel="noopener noreferrer"
       target="_blank"

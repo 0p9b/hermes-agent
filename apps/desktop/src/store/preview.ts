@@ -1680,9 +1680,9 @@ export function newBrowserTab() {
  *  tabs, but picking the menu row is asking for another one: it used to
  *  replace the page already open. The fresh tab is the active Browser, so the
  *  open lands in it. */
-export function openUrlInNewBrowserTab(url: string, label: string) {
+export function openUrlInNewBrowserTab(url: string, label: string, source = url) {
   newBrowserTab()
-  openPreview({ kind: 'url', label, source: url, url })
+  openPreview({ kind: 'url', label, source, url })
 }
 
 /** Pin or unpin a preview tab. Pinned tabs render in EVERY session — the

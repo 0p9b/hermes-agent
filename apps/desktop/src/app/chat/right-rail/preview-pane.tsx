@@ -899,7 +899,7 @@ export function PreviewPane({
 
       // Only typed addresses still need the remote loopback check.
       if (source === 'address') {
-        void reachablePreviewUrl(url).then(load, onError)
+        void reachablePreviewUrl(url, ownerSessionIdRef.current).then(load, onError)
       } else {
         load(url)
       }

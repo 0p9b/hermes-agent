@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n'
 import { readDesktopFileDataUrlLocalFirst } from '@/lib/desktop-fs'
 import { AlertCircle, AudioLines, FileText, FolderOpen, ImageIcon, Link, Loader2, Play, Terminal } from '@/lib/icons'
 import { normalizeOrLocalPreviewTarget } from '@/lib/local-preview'
+import { openReachable } from '@/lib/preview-reach'
 import { cn } from '@/lib/utils'
 import type { ComposerAttachment } from '@/store/composer'
 import { notifyError } from '@/store/notifications'
@@ -103,7 +104,8 @@ function AttachmentPill({
 
   // The tile's cwd when this pill lives in a tile composer, not the primary's:
   // a relative attachment path has to resolve against its own session's root.
-  const cwd = useStore(useSessionView().$cwd)
+  const view = useSessionView()
+  const cwd = useStore(view.$cwd)
   const isUploading = attachment.uploadState === 'uploading'
   const hasUploadError = attachment.uploadState === 'error'
 
@@ -189,7 +191,7 @@ function AttachmentPill({
         throw new Error(c.couldNotPreview(attachment.label))
       }
 
-      openPreview(preview)
+      await openReachable(preview, openPreview, { from: view.$storedId.get() })
     } catch (error) {
       notifyError(error, c.previewUnavailable)
     }

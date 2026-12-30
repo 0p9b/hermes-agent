@@ -12,6 +12,7 @@ import { Download, FolderOpen, MonitorPlay } from '@/lib/icons'
 import { fileBelongsHere, type FileOrigin, findLocalFile, isUserDeviceFile, settledOrigin } from '@/lib/local-file'
 import { normalizeOrLocalPreviewTarget } from '@/lib/local-preview'
 import { deferNetworkPreview, downloadGatewayMediaFile } from '@/lib/media'
+import { openReachable } from '@/lib/preview-reach'
 import { previewName } from '@/lib/preview-targets'
 import { notifyError } from '@/store/notifications'
 import { $previewTabSources, closePreviewForSource, openPreview } from '@/store/preview'
@@ -229,7 +230,7 @@ export function PreviewAttachment({ target }: { target: string }) {
         return
       }
 
-      openPreview(preview)
+      await openReachable(preview, openPreview, { from: view.$storedId.get() })
     } catch (error) {
       if (
         !mountedRef.current ||

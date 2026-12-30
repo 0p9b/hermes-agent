@@ -27,10 +27,11 @@ import { hostPathLabel, hudForcesNativeLinks, normalizeExternalUrl, openExternal
 import { hostHas } from '@/lib/host-capabilities'
 import { formatCombo } from '@/lib/keybinds/combo'
 import { isRemoteGateway } from '@/lib/media'
-import { reachablePreviewUrl } from '@/lib/preview-reach'
+import { isLoopbackUrl, openReachable, reachablePreviewUrl } from '@/lib/preview-reach'
 import { isBrowserOwnedTouch } from '@/lib/touch-interaction'
 import { openUrlInNewBrowserTab } from '@/store/preview'
 import { setReplyTarget } from '@/store/reply-target'
+import { $focusedStoredSessionId } from '@/store/session-focus'
 
 import { type ComposerMenuRow, type ComposerMenuTarget, resolveComposerMenuSections } from './composer-menu'
 import { ShellMenuItems } from './shell-menu-items'
@@ -44,12 +45,20 @@ import {
 } from './store'
 import { type ContextMenuDomTarget, isWebUrl, resolveDomTarget } from './target'
 
+/** "Open in in-app browser" on a chat's link or image. A link INSIDE a Browser page skips this: its
+ *  page already loads through the forward, so its own address is the reachable one. */
+function openInNewTab(url: string, from?: string) {
+  void openReachable(
+    { kind: 'url', label: hostPathLabel(url), source: url, url },
+    target => openUrlInNewBrowserTab(target.url, target.label, target.source),
+    { from, newTab: true }
+  )
+}
+
 /** Marks a surface that owns PLAIN right-clicks itself (the user-message
  *  reaction bubble). Owned targets inside it — links, images, editables,
  *  selections — still get the app menu. */
 export const CONTEXT_MENU_SKIP_ATTR = 'data-context-menu-skip'
-
-const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?)$/i
 
 // Accelerators shown beside the edit verbs. Display only — Chromium's
 // before-input-event handling already executes the chords; the menu just
@@ -141,14 +150,6 @@ function leaveRowTextFieldToBrowser(event: MouseEvent, element: Element | null) 
 
   if (typed) {
     leaveEditableToBrowser(event, resolveDomTarget(element))
-  }
-}
-
-function isLoopbackUrl(url: string): boolean {
-  try {
-    return LOOPBACK_HOST_RE.test(new URL(url).hostname)
-  } catch {
-    return false
   }
 }
 
@@ -247,7 +248,7 @@ function domImageSection(
         icon="globe"
         key="image-open-app"
         label={copy.link.openInApp}
-        onSelect={() => openUrlInNewBrowserTab(target.imageUrl, hostPathLabel(target.imageUrl))}
+        onSelect={() => openInNewTab(target.imageUrl, target.linkChat)}
       />
     ) : null,
     imageIsWeb ? (
@@ -379,7 +380,7 @@ function domSections(
             icon="globe"
             key="link-open-app"
             label={copy.link.openInApp}
-            onSelect={() => openUrlInNewBrowserTab(linkUrl, hostPathLabel(linkUrl))}
+            onSelect={() => openInNewTab(linkUrl, target.linkChat)}
           />
         ) : null,
         <Item
@@ -399,7 +400,9 @@ function domSections(
             icon="copy"
             key="link-copy-resolved"
             label={copy.link.copyResolvedUrl}
-            onSelect={() => void reachablePreviewUrl(linkUrl).then(writeClipboardText)}
+            onSelect={() =>
+              void reachablePreviewUrl(linkUrl, target.linkChat ?? $focusedStoredSessionId.get()).then(writeClipboardText)
+            }
           />
         ) : null
       ].filter(Boolean)

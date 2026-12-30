@@ -1849,6 +1849,17 @@ export function setSessionOwnerResolver(resolver: SessionOwnerResolver | null, l
   _sessionOwnerResolver = resolver
 }
 
+/** The gateway `id`'s chat runs on, also when it is the one ambient requests go to (which follows
+ *  the focused chat); undefined while no gateway is recorded for it. */
+export function sessionOwnerRoute(id: string): undefined | { connectionId: string; profile?: string } {
+  const owner = _sessionOwnerResolver?.(id)
+  const route = typeof owner === 'object' ? owner : null
+  const connectionId = String(route?.connectionId ?? '').trim()
+  const profile = String(route?.targetProfile || route?.profile || '').trim()
+
+  return connectionId ? { connectionId, ...(profile ? { profile } : {}) } : undefined
+}
+
 /** The connection pin a session-scoped READ must carry for `id`, or {} when
  *  the caller already pinned a connection, no exact owner is known, or the
  *  owner is the ambient connection. Pins 'local' too (the only way back to

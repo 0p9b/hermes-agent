@@ -8,6 +8,7 @@ import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { isDesktopFsRemoteMode } from '@/lib/desktop-fs'
 import { normalizeOrLocalPreviewTarget, openPreviewTargetInBrowser } from '@/lib/local-preview'
+import { openReachable } from '@/lib/preview-reach'
 import { cn } from '@/lib/utils'
 import { notifyError } from '@/store/notifications'
 import { $previewTabSources, closePreviewForSource, openPreview, renderedHtmlTarget } from '@/store/preview'
@@ -55,7 +56,7 @@ export const PreviewStatusRow = memo(function PreviewStatusRow({ item, onDismiss
     setOpening(true)
 
     try {
-      openPreview(renderedHtmlTarget(await resolveTarget()))
+      await openReachable(renderedHtmlTarget(await resolveTarget()), openPreview, { from: storedId })
     } catch (error) {
       notifyError(error, t.preview.unavailable)
     } finally {
