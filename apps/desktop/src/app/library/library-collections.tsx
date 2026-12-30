@@ -16,7 +16,7 @@ import { PageCard } from '../redesign/page-section'
 import { chatOfItem, itemOwner } from './library-actions'
 import { canAttachLibraryItem } from './library-attach'
 import { type LibraryCopy, useLibraryCopy } from './library-copy'
-import { LibrarySelectBox } from './library-selection'
+import { LibrarySelectBox, useLibraryDrag } from './library-selection'
 import { ShowItemInFolder } from './show-item-in-folder'
 
 export const formatItemTime = (timestamp: number) => fmtDayTime.format(new Date(timestamp))
@@ -96,8 +96,10 @@ interface ImageCardProps {
 
 /** 1163:18113: the thumbnail, the file name, then "chat · date". */
 export const ImageCard = memo(function ImageCard({ chat, item, onOpen }: ImageCardProps) {
+  const drag = useLibraryDrag(item, chat)
+
   return (
-    <div className="library-card-slot">
+    <div className="library-card-slot" {...drag}>
       <button className="library-card" onClick={() => onOpen(item)} type="button">
         <ItemThumb chat={chat} className="library-card-thumb" item={item} />
         <span className="library-card-meta">
@@ -169,9 +171,10 @@ const ItemTableRow = memo(function ItemTableRow({
   onOpenChat
 }: ItemTableRowProps) {
   const link = item.kind === 'link'
+  const drag = useLibraryDrag(item, chat)
 
   return (
-    <tr>
+    <tr {...drag}>
       <td className="library-col-tag">
         <LibrarySelectBox item={item} />
         <span className="library-tag">{itemTypeTag(item)}</span>
